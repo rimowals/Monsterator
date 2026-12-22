@@ -1,0 +1,127 @@
+// Testy arpeggiatora: g++ (Makefile) albo CMake (cel test_arp).
+#include "mon/arp.h"
+#include <cstdio>
+#include <vector>
+
+using namespace mon;
+
+struct Ev { uint64_t t; bool on; int note; int vel; };
+
+struct Rec : NoteSink {
+    std::vector<Ev> ev; uint64_t base = 0;
+    void noteOn(uint32_t f, uint8_t n, uint8_t v) override { ev.push_back({base + f, true, n, v}); }
+    void noteOff(uint32_t f, uint8_t n) override { ev.push_back({base + f, false, n, 0}); }
+    std::vector<int> ons() const { std::vector<int> r; for (auto& e : ev) if (e.on) r.push_back(e.note); return r; }
+    std::vector<uint64_t> onTimes() const { std::vector<uint64_t> r; for (auto& e : ev) if (e.on) r.push_back(e.t); return r; }
+};
+
+static int fails = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
+
+static const uint32_t kStep = 6000;   // 48 kHz, 120 BPM, 1/16
+
+static void run(Arpeggiator& a, Rec& r, uint32_t total, uint32_t block = 64) {
+    for (uint32_t done = 0; done < total;) {
+        const uint32_t n = (total - done) < block ? (total - done) : block;
+        a.process(n, r); r.base += n; done += n;
+    }
+}
+
+static Arpeggiator make(ArpMode m, std::initializer_list<int> notes, int oct = 1) {
+    Arpeggiator a; a.setSampleRate(48000); a.setTempo(120);
+    a.params().mode = m; a.params().octaves = uint8_t(oct);
+    for (int n : notes) a.noteOn(uint8_t(n), 100);
+    return a;
+}
+
+static std::vector<int> first(const std::vector<int>& v, size_t n) { return {v.begin(), v.begin() + (v.size() < n ? v.size() : n)}; }
+
+static void test(const char* name, void (*fn)()) { int f0 = fails; fn(); std::printf("%s %s\n", fails == f0 ? "ok  " : "FAIL", name); }
+
+int main() {
+    test("Up C-E-G, czasy i gate", [] {
+        auto a = make(ArpMode::Up, {60, 64, 67}); Rec r; run(a, r, kStep * 6);
+        CHECK(first(r.ons(), 6) == (std::vector<int>{60, 64, 67, 60, 64, 67}));
+        auto t = r.onTimes(); CHECK(t.size() >= 2 && t[0] == 0 && t[1] == kStep);
+        CHECK(!r.ev[1].on && r.ev[1].t == kStep / 2);       // gate 50%
+    });
+    test("Down", [] {
+        auto a = make(ArpMode::Down, {60, 64, 67}); Rec r; run(a, r, kStep * 3);
+        CHECK(first(r.ons(), 3) == (std::vector<int>{67, 64, 60}));
+    });
+    test("UpDown (skrajne raz)", [] {
+        auto a = make(ArpMode::UpDown, {60, 64, 67}); Rec r; run(a, r, kStep * 8);
+        CHECK(first(r.ons(), 8) == (std::vector<int>{60, 64, 67, 64, 60, 64, 67, 64}));
+    });
+    test("UpDown2 (skrajne dwa razy)", [] {
+        auto a = make(ArpMode::UpDown2, {60, 64, 67}); Rec r; run(a, r, kStep * 6);
+        CHECK(first(r.ons(), 6) == (std::vector<int>{60, 64, 67, 67, 64, 60}));
+    });
+    test("DownUp", [] {
+        auto a = make(ArpMode::DownUp, {60, 64, 67}); Rec r; run(a, r, kStep * 4);
+        CHECK(first(r.ons(), 4) == (std::vector<int>{67, 64, 60, 64}));
+    });
+    test("Ordered (kolejnosc nacisniecia)", [] {
+        auto a = make(ArpMode::Ordered, {67, 60, 64}); Rec r; run(a, r, kStep * 3);
+        CHECK(first(r.ons(), 3) == (std::vector<int>{67, 60, 64}));
+    });
+    test("Octave 2", [] {
+        auto a = make(ArpMode::Up, {60, 64, 67}, 2); Rec r; run(a, r, kStep * 6);
+        CHECK(first(r.ons(), 6) == (std::vector<int>{60, 64, 67, 72, 76, 79}));
+    });
+    test("Wrap 4 przy 2 oktawach", [] {
+        auto a = make(ArpMode::Up, {60, 64, 67}, 2); a.params().wrap = 4; Rec r; run(a, r, kStep * 8);
+        CHECK(first(r.ons(), 8) == (std::vector<int>{60, 64, 67, 72, 60, 64, 67, 72}));
+    });
+    test("Pauza w kroku nie zjada nuty", [] {
+        auto a = make(ArpMode::Up, {60, 64, 67}); a.params().pattern[1].velocity = 0; Rec r; run(a, r, kStep * 3);
+        CHECK(first(r.ons(), 2) == (std::vector<int>{60, 64}));
+        auto t = r.onTimes(); CHECK(t.size() >= 2 && t[1] == 2 * kStep);
+    });
+    test("Transpozycja kroku", [] {
+        auto a = make(ArpMode::Up, {60}); a.params().pattern[1].transpose = 12; Rec r; run(a, r, kStep * 3);
+        CHECK(first(r.ons(), 3) == (std::vector<int>{60, 72, 60}));
+    });
+    test("Legato (hold w kroku) przedluza nute", [] {
+        auto a = make(ArpMode::Up, {60, 64}); a.params().pattern[1].hold = true; Rec r; run(a, r, kStep * 3);
+        CHECK(first(r.ons(), 2) == (std::vector<int>{60, 64}));
+        for (auto& e : r.ev) if (!e.on && e.note == 60) { CHECK(e.t == kStep + kStep / 2); break; }
+    });
+    test("Velocity z kroku", [] {
+        auto a = make(ArpMode::Up, {60}); a.params().velSource = VelocitySource::Step;
+        a.params().pattern[0].velocity = 40; Rec r; run(a, r, kStep);
+        CHECK(!r.ev.empty() && r.ev[0].vel == 40);
+    });
+    test("Chord", [] {
+        auto a = make(ArpMode::Chord, {60, 64, 67}); Rec r; run(a, r, kStep);
+        CHECK(first(r.ons(), 3) == (std::vector<int>{60, 64, 67}));
+        auto t = r.onTimes(); CHECK(t.size() == 3 && t[0] == 0 && t[2] == 0);
+    });
+    test("Swing 25%", [] {
+        auto a = make(ArpMode::Up, {60, 64}); a.params().swing = 0.25f; Rec r; run(a, r, kStep * 3);
+        auto t = r.onTimes(); CHECK(t.size() >= 3 && t[1] == kStep + kStep / 4 && t[2] == 2 * kStep);
+    });
+    test("Hold (latch) gra po puszczeniu, nowy akord zastepuje", [] {
+        auto a = make(ArpMode::Up, {60, 64}); a.params().hold = true;
+        Rec r; run(a, r, kStep);
+        a.noteOff(60); a.noteOff(64); run(a, r, kStep * 2);
+        CHECK(first(r.ons(), 3) == (std::vector<int>{60, 64, 60}));
+        a.noteOn(70, 100); Rec r2; run(a, r2, kStep * 2);
+        auto o = r2.ons(); CHECK(!o.empty() && o[0] == 70);
+    });
+    test("Bez hold: puszczenie zatrzymuje i nie zostawia wiszacych nut", [] {
+        auto a = make(ArpMode::Up, {60, 64}); Rec r; run(a, r, kStep);
+        a.noteOff(60); a.noteOff(64); run(a, r, kStep * 3);
+        int on = 0, off = 0; for (auto& e : r.ev) (e.on ? on : off)++;
+        CHECK(on == 1 && off == 1);
+    });
+    test("Wynik nie zalezy od rozmiaru bloku", [] {
+        auto a = make(ArpMode::UpDown, {60, 63, 67}, 2); a.params().swing = 0.2f;
+        auto b = make(ArpMode::UpDown, {60, 63, 67}, 2); b.params().swing = 0.2f;
+        Rec ra, rb; run(a, ra, kStep * 20, 32); run(b, rb, kStep * 20, 500);
+        CHECK(ra.ons() == rb.ons() && ra.onTimes() == rb.onTimes());
+    });
+
+    std::printf(fails ? "\n%d bledow\n" : "\nwszystko OK\n", fails);
+    return fails ? 1 : 0;
+}
