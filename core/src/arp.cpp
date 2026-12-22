@@ -13,6 +13,7 @@ void Arpeggiator::noteOn(uint8_t note, uint8_t vel) {
     if (!down_[note]) { down_[note] = true; ++physDown_; }
     for (int i = 0; i < heldCount_; ++i)
         if (held_[i].note == note) { held_[i].vel = vel; dirty_ = true; return; }
+    if (heldCount_ == 0) holdVel_ = vel;          // pierwszy klawisz akordu
     if (heldCount_ < kMaxHeld) held_[heldCount_++] = {note, vel};
     dirty_ = true;
 }
@@ -31,14 +32,14 @@ void Arpeggiator::noteOff(uint8_t note) {
 }
 
 void Arpeggiator::reset() {
-    heldCount_ = physDown_ = seqLen_ = offCount_ = lastCount_ = 0;
+    heldCount_ = physDown_ = seqLen_ = offCount_ = 0;
     for (bool& d : down_) d = false;
     running_ = false; dirty_ = true;
 }
 
 void Arpeggiator::allNotesOff(uint32_t frame, NoteSink& out) {
     for (int i = 0; i < offCount_; ++i) out.noteOff(frame, offs_[i].note);
-    offCount_ = 0; lastCount_ = 0;
+    offCount_ = 0;
 }
 
 uint32_t Arpeggiator::rnd() {
@@ -114,17 +115,12 @@ void Arpeggiator::emitNote(double t, uint32_t frame, int note, uint8_t vel, doub
     out.noteOn(frame, n, vel ? vel : 1);
     const double g = dur < 1.0 ? 1.0 : dur;
     if (offCount_ < kMaxOffs) offs_[offCount_++] = {t + g, n};
-    if (lastCount_ < kMaxHeld) last_[lastCount_++] = n;
 }
 
 void Arpeggiator::tick(double t, uint32_t frame, NoteSink& out) {
     const double len = stepLength();
     const int steps = p_.steps < 1 ? 1 : (p_.steps > 16 ? 16 : p_.steps);
     const ArpStep& st = p_.pattern[stepIdx_ % steps];
-
-    // Ile kolejnych krokow ma "hold": tyle krokow nuta zostanie przedluzona (legato).
-    int holdRun = 0;
-    for (int j = (stepIdx_ + 1) % steps; holdRun < steps - 1 && p_.pattern[j].hold; j = (j + 1) % steps) ++holdRun;
 
     // Nastepny krok: siatka + swing na co drugim takcie.
     gridTime_ += len;
@@ -133,19 +129,20 @@ void Arpeggiator::tick(double t, uint32_t frame, NoteSink& out) {
     nextTick_ = gridTime_ + ((tickCount_ & 1u) ? double(p_.swing) * len : 0.0);
 
     if (seqLen_ == 0) return;
-    if (st.hold && lastCount_ > 0) return;      // poprzednia nuta juz przedluzona, nowej nie gramy
-    if (st.velocity == 0) { lastCount_ = 0; return; } // pauza: krok mija, kolejnosc nut stoi
-    const double noteLen = len * holdRun + len * p_.gate; // gate liczony w ostatnim przedluzonym kroku
+    if (st.velocity == 0) return;               // pauza: krok mija, kolejnosc nut stoi
+    // Hold: do nastepnego kroku plus 1 probka zakladki, zeby glos mono przeszedl legato.
+    const double noteLen = st.hold ? (nextTick_ - t) + 1.0 : len * double(p_.gate);
 
     const int tr = st.transpose + p_.transpose;
     const int oct = p_.octaves < 1 ? 1 : (p_.octaves > 4 ? 4 : p_.octaves);
-    lastCount_ = 0;
 
     auto velFor = [&](uint8_t keyVel) -> uint8_t {
         switch (p_.velSource) {
-        case VelocitySource::Step:         return st.velocity;
-        case VelocitySource::KeyTimesStep: return uint8_t((keyVel * st.velocity) / 127);
-        default:                           return keyVel;
+        case VelocitySource::Hold:     return holdVel_;
+        case VelocitySource::Step:     return st.velocity;
+        case VelocitySource::StepKey:  return uint8_t((keyVel * st.velocity) / 127);
+        case VelocitySource::StepHold: return uint8_t((holdVel_ * st.velocity) / 127);
+        default:                       return keyVel;
         }
     };
 

@@ -1,7 +1,7 @@
 # Monsterator
 
 Własny syntezator VA (virtual analog) na **STM32H7S78-DK**, zasilony moją bazą brzmień
-(512 presetów, jeden bank .fxb).
+(512 presetów, FactoryBank1.fxb).
 
 - Silnik i arpeggiator to własny kod. Nic nie jest dekompilowane.
 - Bank brzmień konwertuję lokalnie z plików presetów, które sam zapisuję. **Bank nie trafia do repozytorium.**
@@ -24,7 +24,8 @@ Własny syntezator VA (virtual analog) na **STM32H7S78-DK**, zasilony moją baz�
 Linux, WSL lub MinGW:
 
 ```
-g++ -std=c++17 -O2 -Wall -Wextra -Icore/include core/src/arp.cpp tests/test_arp.cpp -o test_arp && ./test_arp
+g++ -std=c++17 -O2 -Wall -Wextra -Icore/include core/src/*.cpp tests/test_arp.cpp -o test_arp && ./test_arp
+g++ -std=c++17 -O2 -Wall -Wextra -Icore/include core/src/*.cpp tests/test_dsp.cpp -o test_dsp && ./test_dsp
 ```
 
 Windows z CMake (Visual Studio lub MinGW):
@@ -39,8 +40,10 @@ ctest --test-dir build -C Release
 
 - [x] Arpeggiator: 10 trybów, oktawy, wrap, gate, swing, 16 kroków (velocity, transpozycja, legato), hold, czas co do próbki
 - [x] `fxbinfo.py`: odczyt kontenera FXP/FXB, porównywanie presetów
-- [ ] Mapa parametrów banku (z porównań presetów)
-- [ ] Statystyka 512 brzmień: unisono, filtry, modulacje, efekty
-- [ ] Test wydajności na płytce: 1 oscylator × 8 unisono + filtr
-- [ ] Silnik DSP w `core/` + symulator `host/`
+- [x] Odczyt banku i statystyka brzmień: `tools/bankdump.py`
+- [x] Mapa parametrów (`docs/PARAMETERS.md`); podgląd brzmienia: `bankdump.py ... --show NR`
+- [ ] Skale fizyczne (Hz, ms): próbki z `tools/render_reference.py`, uruchamianego na Windows z zainstalowanym Sylenth1
+- [x] Oscylator unisono i filtr 12/24 dB w `core/`, demo WAV: `host/render_demo.cpp`
+- [ ] Pomiar na płytce: program gotowy w `firmware/bench/`, czeka na uruchomienie
+- [ ] Pełny głos (obwiednie, LFO, modulacje), efekty, symulator w `host/`
 - [ ] Firmware: I2S/WM8904, MIDI IN, ekran 800×480

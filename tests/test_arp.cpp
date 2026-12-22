@@ -82,15 +82,30 @@ int main() {
         auto a = make(ArpMode::Up, {60}); a.params().pattern[1].transpose = 12; Rec r; run(a, r, kStep * 3);
         CHECK(first(r.ons(), 3) == (std::vector<int>{60, 72, 60}));
     });
-    test("Legato (hold w kroku) przedluza nute", [] {
-        auto a = make(ArpMode::Up, {60, 64}); a.params().pattern[1].hold = true; Rec r; run(a, r, kStep * 3);
-        CHECK(first(r.ons(), 2) == (std::vector<int>{60, 64}));
-        for (auto& e : r.ev) if (!e.on && e.note == 60) { CHECK(e.t == kStep + kStep / 2); break; }
+    test("Hold w kroku: wlasna nuta trwa do nastepnego kroku, z zakladka", [] {
+        auto a = make(ArpMode::Up, {60, 64, 67}); a.params().pattern[1].hold = true; Rec r; run(a, r, kStep * 3);
+        CHECK(first(r.ons(), 3) == (std::vector<int>{60, 64, 67}));
+        for (auto& e : r.ev) if (!e.on && e.note == 64) { CHECK(e.t == 2 * kStep + 1); break; }
     });
     test("Velocity z kroku", [] {
         auto a = make(ArpMode::Up, {60}); a.params().velSource = VelocitySource::Step;
         a.params().pattern[0].velocity = 40; Rec r; run(a, r, kStep);
         CHECK(!r.ev.empty() && r.ev[0].vel == 40);
+    });
+    test("Zrodla velocity: Key, Hold, Step, Step+Key, Step+Hold", [] {
+        const int want[5] = {50, 100, 64, 25, 50};      // druga nuta: klawisz 50, pierwszy klawisz 100, krok 64
+        for (int s = 0; s < 5; ++s) {
+            Arpeggiator a; a.setSampleRate(48000); a.setTempo(120);
+            a.params().velSource = VelocitySource(s); a.params().pattern[1].velocity = 64;
+            a.noteOn(60, 100); a.noteOn(64, 50);
+            Rec r; run(a, r, kStep * 2);
+            std::vector<int> v; for (auto& e : r.ev) if (e.on) v.push_back(e.vel);
+            CHECK(v.size() == 2 && v[1] == want[s]);
+        }
+    });
+    test("Numery trybow zgodne z bankiem", [] {
+        CHECK(int(ArpMode::DownUp) == 4 && int(ArpMode::Random) == 6 && int(ArpMode::Ordered) == 7);
+        CHECK(int(ArpMode::Step) == 8 && int(ArpMode::Chord) == 9);
     });
     test("Chord", [] {
         auto a = make(ArpMode::Chord, {60, 64, 67}); Rec r; run(a, r, kStep);

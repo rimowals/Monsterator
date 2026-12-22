@@ -5,20 +5,24 @@
 
 namespace mon {
 
+// Kolejnosc jak w banku brzmien (numer = parametr 9 * 9).
 enum class ArpMode : uint8_t {
-    Up, Down, UpDown, UpDown2, DownUp, DownUp2, Ordered, Random, Step, Chord, Count
+    Up, Down, UpDown, UpDown2, DownUp, DownUp2, Random, Ordered, Step, Chord, Count
 };
 
+// Kolejnosc jak w banku (numer = parametr 12 * 4). Hold i Step (1, 2) to nazwy jeszcze niepotwierdzone.
 enum class VelocitySource : uint8_t {
-    Key,           // velocity z klawisza
-    Step,          // velocity z kroku wzoru
-    KeyTimesStep   // klawisz * krok / 127
+    Key,       // velocity granego klawisza
+    Hold,      // velocity pierwszego klawisza akordu, wspolna dla wszystkich nut
+    Step,      // velocity z kroku wzoru
+    StepKey,   // krok * klawisz / 127   TODO(weryfikacja): sposob laczenia
+    StepHold   // krok * hold / 127
 };
 
 struct ArpStep {
     uint8_t velocity  = 100;  // 0 = pauza
     int8_t  transpose = 0;    // polton
-    bool    hold      = false; // legato: przedluza poprzednia nute zamiast grac nowa
+    bool    hold      = false; // nuta trwa az do nastepnego kroku (legato), gate nie dziala
 };
 
 struct ArpParams {
@@ -70,7 +74,7 @@ private:
     struct Held { uint8_t note, vel; };
     struct Off  { double t; uint8_t note; };
 
-    double stepLength() const { return sr_ * 60.0 / bpm_ * p_.rateBeats; }
+    double stepLength() const { return double(sr_) * 60.0 / double(bpm_) * double(p_.rateBeats); }
     void rebuild();
     void tick(double t, uint32_t frame, NoteSink& out);
     void emitNote(double t, uint32_t frame, int note, uint8_t vel, double dur, NoteSink& out);
@@ -81,13 +85,13 @@ private:
     float sr_ = 48000.f, bpm_ = 120.f;
 
     Held held_[kMaxHeld]; int heldCount_ = 0;
+    uint8_t holdVel_ = 100;
     bool down_[128] = {}; int physDown_ = 0;
 
     Held seq_[kMaxSeq]; int seqLen_ = 0;
     Held sorted_[kMaxHeld];
 
     Off offs_[kMaxOffs]; int offCount_ = 0;
-    uint8_t last_[kMaxHeld]; int lastCount_ = 0;
 
     uint64_t now_ = 0;
     double gridTime_ = 0, nextTick_ = 0;

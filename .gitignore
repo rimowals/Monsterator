@@ -8,6 +8,9 @@ out/
 *.hex
 *.map
 
+# Python
+__pycache__/
+
 # IDE
 .vs/
 .vscode/
@@ -17,6 +20,7 @@ firmware/**/Release/
 
 # bank brzmien i presety testowe: tylko lokalnie, nigdy w repo
 bank/
+sylenthscreen/
 *.fxb
 *.fxp
 *.wav

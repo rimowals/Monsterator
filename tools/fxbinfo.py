@@ -77,6 +77,8 @@ def parse_fxb(b, o=0):
 def describe_chunk(ch):
     print(f"  chunk: {len(ch)} B, entropia {entropy(ch):.2f} bit/B (8.0 = wyglada na skompresowane/zaszyfrowane)")
     print(f"  poczatek: {ch[:32].hex(' ')}")
+    if ch[:4] == b"1lys":
+        print(f"  naglowek '1lys' wersja {struct.unpack_from('<I', ch, 4)[0]} + zlib: {len(zlib.decompress(ch[8:]))} B po rozpakowaniu")
     if len(ch) > 2 and ch[0] == 0x78 and ch[1] in (0x01, 0x5E, 0x9C, 0xDA):
         try:
             print(f"  zlib: rozpakowane {len(zlib.decompress(ch))} B")
@@ -107,7 +109,10 @@ def cmd_info(path):
 def payload(d):
     if "params" in d:
         return struct.pack(f">{len(d['params'])}f", *d["params"])
-    return d.get("chunk", b"")
+    ch = d.get("chunk", b"")
+    if ch[:4] == b"1lys" and ch[8:9] == b"\x78":      # naglowek 8 B + zlib
+        return zlib.decompress(ch[8:])
+    return ch
 
 
 def cmd_diff(a, b):
