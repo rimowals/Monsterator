@@ -1,0 +1,99 @@
+// Monsterator - arpeggiator
+// Przenosny C++17: bez alokacji, bez OS, bez wyjatkow. Ten sam kod na STM32 i w symulatorze na Windows.
+#pragma once
+#include <cstdint>
+
+namespace mon {
+
+enum class ArpMode : uint8_t {
+    Up, Down, UpDown, UpDown2, DownUp, DownUp2, Ordered, Random, Step, Chord, Count
+};
+
+enum class VelocitySource : uint8_t {
+    Key,           // velocity z klawisza
+    Step,          // velocity z kroku wzoru
+    KeyTimesStep   // klawisz * krok / 127
+};
+
+struct ArpStep {
+    uint8_t velocity  = 100;  // 0 = pauza
+    int8_t  transpose = 0;    // polton
+    bool    hold      = false; // legato: przedluza poprzednia nute zamiast grac nowa
+};
+
+struct ArpParams {
+    ArpMode mode      = ArpMode::Up;
+    uint8_t octaves   = 1;      // 1..4
+    uint8_t wrap      = 0;      // 0 = wylaczone; N = po N nutach wzor zaczyna sie od nowa
+    float   rateBeats = 0.25f;  // dlugosc kroku w cwiercnutach (1/16 = 0.25)
+    float   gate      = 0.5f;   // 0..1 dlugosci kroku
+    float   swing     = 0.0f;   // 0..0.5, opoznienie co drugiego kroku (ulamek kroku)
+    uint8_t steps     = 16;     // 1..16
+    VelocitySource velSource = VelocitySource::Key;
+    bool    hold      = false;  // latch: gra dalej po puszczeniu klawiszy
+    int8_t  transpose = 0;
+    ArpStep pattern[16];
+};
+
+class NoteSink {
+public:
+    virtual void noteOn(uint32_t frame, uint8_t note, uint8_t velocity) = 0;
+    virtual void noteOff(uint32_t frame, uint8_t note) = 0;
+protected:
+    ~NoteSink() = default;
+};
+
+class Arpeggiator {
+public:
+    static constexpr int kMaxHeld = 16;
+    static constexpr int kMaxSeq  = kMaxHeld * 4 * 2;
+    static constexpr int kMaxOffs = 48;
+
+    void setSampleRate(float sr) { sr_ = sr; }
+    void setTempo(float bpm)     { bpm_ = bpm < 20.f ? 20.f : bpm; }
+    ArpParams&       params()       { dirty_ = true; return p_; }
+    const ArpParams& params() const { return p_; }
+
+    // Zdarzenia z klawiatury, wywolywane przed process().
+    void noteOn(uint8_t note, uint8_t velocity);
+    void noteOff(uint8_t note);
+
+    // Przesuwa czas o 'frames' probek i wysyla nuty do 'out' z dokladnoscia do probki.
+    void process(uint32_t frames, NoteSink& out);
+
+    void allNotesOff(uint32_t frame, NoteSink& out);
+    void reset();
+
+    int sequenceLength() const { return seqLen_; }
+
+private:
+    struct Held { uint8_t note, vel; };
+    struct Off  { double t; uint8_t note; };
+
+    double stepLength() const { return sr_ * 60.0 / bpm_ * p_.rateBeats; }
+    void rebuild();
+    void tick(double t, uint32_t frame, NoteSink& out);
+    void emitNote(double t, uint32_t frame, int note, uint8_t vel, double dur, NoteSink& out);
+    void flushOffFor(uint8_t note, uint32_t frame, NoteSink& out);
+    uint32_t rnd();
+
+    ArpParams p_;
+    float sr_ = 48000.f, bpm_ = 120.f;
+
+    Held held_[kMaxHeld]; int heldCount_ = 0;
+    bool down_[128] = {}; int physDown_ = 0;
+
+    Held seq_[kMaxSeq]; int seqLen_ = 0;
+    Held sorted_[kMaxHeld];
+
+    Off offs_[kMaxOffs]; int offCount_ = 0;
+    uint8_t last_[kMaxHeld]; int lastCount_ = 0;
+
+    uint64_t now_ = 0;
+    double gridTime_ = 0, nextTick_ = 0;
+    bool running_ = false, dirty_ = true;
+    int stepIdx_ = 0, seqIdx_ = 0, wrapCount_ = 0, chordOct_ = 0;
+    uint32_t tickCount_ = 0, rng_ = 0x12345678u;
+};
+
+} // namespace mon

@@ -1,0 +1,213 @@
+#include "mon/arp.h"
+
+namespace mon {
+
+namespace {
+inline int clampNote(int n) { return n < 0 ? 0 : (n > 127 ? 127 : n); }
+}
+
+void Arpeggiator::noteOn(uint8_t note, uint8_t vel) {
+    note &= 0x7F;
+    // Latch: nowy akord po puszczeniu wszystkich klawiszy zastepuje zapamietany.
+    if (p_.hold && physDown_ == 0) heldCount_ = 0;
+    if (!down_[note]) { down_[note] = true; ++physDown_; }
+    for (int i = 0; i < heldCount_; ++i)
+        if (held_[i].note == note) { held_[i].vel = vel; dirty_ = true; return; }
+    if (heldCount_ < kMaxHeld) held_[heldCount_++] = {note, vel};
+    dirty_ = true;
+}
+
+void Arpeggiator::noteOff(uint8_t note) {
+    note &= 0x7F;
+    if (down_[note]) { down_[note] = false; --physDown_; }
+    if (p_.hold) return;
+    for (int i = 0; i < heldCount_; ++i)
+        if (held_[i].note == note) {
+            for (int j = i + 1; j < heldCount_; ++j) held_[j - 1] = held_[j];
+            --heldCount_;
+            dirty_ = true;
+            return;
+        }
+}
+
+void Arpeggiator::reset() {
+    heldCount_ = physDown_ = seqLen_ = offCount_ = lastCount_ = 0;
+    for (bool& d : down_) d = false;
+    running_ = false; dirty_ = true;
+}
+
+void Arpeggiator::allNotesOff(uint32_t frame, NoteSink& out) {
+    for (int i = 0; i < offCount_; ++i) out.noteOff(frame, offs_[i].note);
+    offCount_ = 0; lastCount_ = 0;
+}
+
+uint32_t Arpeggiator::rnd() {
+    rng_ ^= rng_ << 13; rng_ ^= rng_ >> 17; rng_ ^= rng_ << 5;
+    return rng_;
+}
+
+void Arpeggiator::rebuild() {
+    dirty_ = false;
+    // Hold wylaczony w trakcie: zostaja tylko fizycznie trzymane klawisze.
+    if (!p_.hold) {
+        int k = 0;
+        for (int i = 0; i < heldCount_; ++i) if (down_[held_[i].note]) held_[k++] = held_[i];
+        heldCount_ = k;
+    }
+
+    for (int i = 0; i < heldCount_; ++i) sorted_[i] = held_[i];
+    for (int i = 1; i < heldCount_; ++i) {             // insertion sort, max 16 elementow
+        Held h = sorted_[i]; int j = i - 1;
+        while (j >= 0 && sorted_[j].note > h.note) { sorted_[j + 1] = sorted_[j]; --j; }
+        sorted_[j + 1] = h;
+    }
+
+    const int oct = p_.octaves < 1 ? 1 : (p_.octaves > 4 ? 4 : p_.octaves);
+    const Held* src = (p_.mode == ArpMode::Ordered) ? held_ : sorted_;
+
+    Held up[kMaxHeld * 4]; int U = 0;
+    for (int o = 0; o < oct; ++o)
+        for (int i = 0; i < heldCount_; ++i)
+            up[U++] = {uint8_t(clampNote(src[i].note + 12 * o)), src[i].vel};
+
+    seqLen_ = 0;
+    auto push = [&](const Held& h) { seq_[seqLen_++] = h; };
+    switch (p_.mode) {
+    case ArpMode::Down:
+        for (int i = U - 1; i >= 0; --i) push(up[i]);
+        break;
+    case ArpMode::UpDown:   // skrajne nuty raz: C E G E
+        for (int i = 0; i < U; ++i) push(up[i]);
+        for (int i = U - 2; i >= 1; --i) push(up[i]);
+        break;
+    case ArpMode::UpDown2:  // skrajne nuty dwa razy: C E G G E C
+        for (int i = 0; i < U; ++i) push(up[i]);
+        for (int i = U - 1; i >= 0; --i) push(up[i]);
+        break;
+    case ArpMode::DownUp:
+        for (int i = U - 1; i >= 0; --i) push(up[i]);
+        for (int i = 1; i <= U - 2; ++i) push(up[i]);
+        break;
+    case ArpMode::DownUp2:
+        for (int i = U - 1; i >= 0; --i) push(up[i]);
+        for (int i = 0; i < U; ++i) push(up[i]);
+        break;
+    default:                // Up, Ordered, Random, Step, Chord
+        for (int i = 0; i < U; ++i) push(up[i]);
+        break;
+    }
+    if (seqLen_ > 0) seqIdx_ %= seqLen_; else seqIdx_ = 0;
+}
+
+void Arpeggiator::flushOffFor(uint8_t note, uint32_t frame, NoteSink& out) {
+    for (int i = 0; i < offCount_; ++i)
+        if (offs_[i].note == note) {
+            out.noteOff(frame, note);
+            offs_[i] = offs_[--offCount_];
+            return;
+        }
+}
+
+void Arpeggiator::emitNote(double t, uint32_t frame, int note, uint8_t vel, double dur, NoteSink& out) {
+    const uint8_t n = uint8_t(clampNote(note));
+    flushOffFor(n, frame, out);                  // ta sama nuta jeszcze brzmi: najpierw off
+    out.noteOn(frame, n, vel ? vel : 1);
+    const double g = dur < 1.0 ? 1.0 : dur;
+    if (offCount_ < kMaxOffs) offs_[offCount_++] = {t + g, n};
+    if (lastCount_ < kMaxHeld) last_[lastCount_++] = n;
+}
+
+void Arpeggiator::tick(double t, uint32_t frame, NoteSink& out) {
+    const double len = stepLength();
+    const int steps = p_.steps < 1 ? 1 : (p_.steps > 16 ? 16 : p_.steps);
+    const ArpStep& st = p_.pattern[stepIdx_ % steps];
+
+    // Ile kolejnych krokow ma "hold": tyle krokow nuta zostanie przedluzona (legato).
+    int holdRun = 0;
+    for (int j = (stepIdx_ + 1) % steps; holdRun < steps - 1 && p_.pattern[j].hold; j = (j + 1) % steps) ++holdRun;
+
+    // Nastepny krok: siatka + swing na co drugim takcie.
+    gridTime_ += len;
+    ++tickCount_;
+    stepIdx_ = (stepIdx_ + 1) % steps;
+    nextTick_ = gridTime_ + ((tickCount_ & 1u) ? double(p_.swing) * len : 0.0);
+
+    if (seqLen_ == 0) return;
+    if (st.hold && lastCount_ > 0) return;      // poprzednia nuta juz przedluzona, nowej nie gramy
+    if (st.velocity == 0) { lastCount_ = 0; return; } // pauza: krok mija, kolejnosc nut stoi
+    const double noteLen = len * holdRun + len * p_.gate; // gate liczony w ostatnim przedluzonym kroku
+
+    const int tr = st.transpose + p_.transpose;
+    const int oct = p_.octaves < 1 ? 1 : (p_.octaves > 4 ? 4 : p_.octaves);
+    lastCount_ = 0;
+
+    auto velFor = [&](uint8_t keyVel) -> uint8_t {
+        switch (p_.velSource) {
+        case VelocitySource::Step:         return st.velocity;
+        case VelocitySource::KeyTimesStep: return uint8_t((keyVel * st.velocity) / 127);
+        default:                           return keyVel;
+        }
+    };
+
+    switch (p_.mode) {
+    case ArpMode::Chord: {
+        const int o = 12 * (chordOct_++ % oct);
+        for (int i = 0; i < heldCount_; ++i)
+            emitNote(t, frame, sorted_[i].note + o + tr, velFor(sorted_[i].vel), noteLen, out);
+        break;
+    }
+    case ArpMode::Step: {                         // TODO(weryfikacja): czy Step bierze najnizsza nute?
+        const Held& h = sorted_[0];
+        emitNote(t, frame, h.note + 12 * (seqIdx_ % oct) + tr, velFor(h.vel), noteLen, out);
+        ++seqIdx_;
+        break;
+    }
+    case ArpMode::Random: {
+        const Held& h = seq_[rnd() % uint32_t(seqLen_)];
+        emitNote(t, frame, h.note + tr, velFor(h.vel), noteLen, out);
+        break;
+    }
+    default: {
+        const Held& h = seq_[seqIdx_ % seqLen_];
+        emitNote(t, frame, h.note + tr, velFor(h.vel), noteLen, out);
+        seqIdx_ = (seqIdx_ + 1) % seqLen_;
+        break;
+    }
+    }
+
+    if (p_.wrap > 0 && ++wrapCount_ >= p_.wrap) { wrapCount_ = 0; seqIdx_ = 0; chordOct_ = 0; }
+}
+
+void Arpeggiator::process(uint32_t frames, NoteSink& out) {
+    if (dirty_) rebuild();
+
+    if (!running_ && heldCount_ > 0) {           // start od razu po nacisnieciu (TODO: opcja startu na siatce)
+        running_ = true;
+        gridTime_ = nextTick_ = double(now_);
+        stepIdx_ = seqIdx_ = wrapCount_ = chordOct_ = 0;
+        tickCount_ = 0;
+    } else if (running_ && heldCount_ == 0) {
+        running_ = false;                        // zaplanowane note-off i tak dojda
+    }
+
+    const double start = double(now_);
+    const double end = start + frames;
+    for (;;) {
+        int oi = -1; double ot = 1e300;
+        for (int i = 0; i < offCount_; ++i) if (offs_[i].t < ot) { ot = offs_[i].t; oi = i; }
+        const double tt = running_ ? nextTick_ : 1e300;
+        const double t = ot <= tt ? ot : tt;
+        if (t >= end) break;
+        uint32_t f = t <= start ? 0u : uint32_t(t - start);
+        if (f >= frames) f = frames - 1;
+        if (ot <= tt) {                          // przy rownym czasie najpierw off
+            out.noteOff(f, offs_[oi].note);
+            offs_[oi] = offs_[--offCount_];
+        } else {
+            tick(t, f, out);
+        }
+    }
+    now_ += frames;
+}
+
+} // namespace mon

@@ -1,0 +1,22 @@
+# build
+build/
+out/
+*.o
+*.exe
+*.elf
+*.bin
+*.hex
+*.map
+
+# IDE
+.vs/
+.vscode/
+firmware/**/Debug/
+firmware/**/Release/
+*.launch
+
+# bank brzmien i presety testowe: tylko lokalnie, nigdy w repo
+bank/
+*.fxb
+*.fxp
+*.wav
