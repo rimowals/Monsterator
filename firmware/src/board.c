@@ -55,6 +55,8 @@ void     *board_psram(void)    { return (void *)0x90400000u; }
 /* ---- MIDI IN ---- */
 static uint8_t rx_byte, status, data1;
 static bool    have1;
+static volatile uint32_t rx_errors;
+uint32_t board_midi_errors(void) { return rx_errors; }
 
 static void rx_next(void) { (void)HAL_UART_Receive_IT(&huart7, &rx_byte, 1u); }
 void board_midi_start(void) { rx_next(); }
@@ -81,5 +83,6 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *h)
 {
     if (h->Instance != UART7) return;
     have1 = false;
+    rx_errors++;
     if (h->RxState == HAL_UART_STATE_READY) rx_next();
 }

@@ -6,6 +6,7 @@ namespace mon {
 namespace {
 inline float clamp(float x, float a, float b) { return x < a ? a : (x > b ? b : x); }
 inline float hzOf(float note) { return 440.f * std::exp2((note - 69.f) / 12.f); }
+constexpr float kFadeStep = 1.f / 384.f;
 constexpr float kMaster = 0.468f;       // poziom pily przy pelnych suwakach (zmierzony)
 }
 
@@ -57,6 +58,7 @@ void Voice::start(const Patch& p, int note, int vel, float fromPitch, bool glide
     } else { pitch_ = target_; slope_ = 0.f; }
     if (legato && on_) return;
     const bool fresh = !on_;
+    fading_ = false; fade_ = 1.f;
     cut();
     on_ = true;
     for (int i = 0; i < 4; ++i) { osc_[i].setParams(p.osc[i]); osc_[i].noteOn(); }
@@ -140,9 +142,12 @@ void Voice::render(const Patch& p, float* outL, float* outR, int n, const Contro
             flt_[part].process(fl, fr, n);
         }
         const float g = kMaster * 0.5f * clamp(p.mix[part] + 0.06f * ab(ModDst::MixA, part), 0.f, 2.f);
+        float k = fade_;
+        for (int i = 0; i < n; ++i) { fl[i] *= k; fr[i] *= k; if (fading_) k = k > kFadeStep ? k - kFadeStep : 0.f; }
         for (int i = 0; i < n; ++i) { outL[i] += g * fl[i]; outR[i] += g * fr[i]; }
         last_[0] += g * fl[n - 1]; last_[1] += g * fr[n - 1];
     }
+    if (fading_ && (fade_ -= kFadeStep * float(n)) <= 0.f) kill();
     if (!amp_[0].active() && !amp_[1].active()) kill();
 }
 
@@ -155,7 +160,9 @@ void Synth::init(const WaveTables* wt, FxFast* fast, FxSlow* slow, float sr) {
 }
 
 void Synth::setPatch(const Patch& p) {
-    for (auto& v : v_) v.kill();
+    float drop = 0.f;
+    for (auto& v : v_) { v.kill(); v.takeCut(drop, drop); }
+    tail_[0] = tail_[1] = 0.f;
     p_ = p; stackN_ = 0; evCount_ = 0; lastPitch_ = -1.f;
     arp_.reset(); arp_.params() = p.arp;
     if (useFx_) { fx_.set(p.fx); fx_.reset(); }
@@ -163,15 +170,15 @@ void Synth::setPatch(const Patch& p) {
 
 Voice* Synth::pickVictim() {                             // najpierw puszczone, potem najstarsze
     Voice* best = nullptr;
-    for (auto& v : v_) if (v.active() && (!best || (best->gate() && !v.gate()) || (best->gate() == v.gate() && v.age < best->age))) best = &v;
+    for (auto& v : v_) if (v.active() && !v.fading() && (!best || (best->gate() && !v.gate()) || (best->gate() == v.gate() && v.age < best->age))) best = &v;
     return best;
 }
 
-int Synth::activeVoices() const { int n = 0; for (auto& v : v_) n += v.active(); return n; }
+int Synth::activeVoices() const { int n = 0; for (auto& v : v_) n += v.active() && !v.fading(); return n; }
 
 void Synth::setVoiceLimit(int n) {
     limit_ = n < 1 ? 1 : (n > kVoices ? kVoices : n);
-    for (int k = activeVoices(); k > limit_; --k) if (Voice* v = pickVictim()) v->kill();
+    for (int k = activeVoices(); k > limit_; --k) if (Voice* v = pickVictim()) v->fadeOut();
 }
 
 void Synth::allNotesOff() {
@@ -199,8 +206,14 @@ void Synth::playOn(int note, int vel) {
         return;
     }
     Voice* best = nullptr; int busy = 0;
-    for (auto& v : v_) { if (v.active()) ++busy; else if (!best) best = &v; }
-    if (busy >= (p_.polyphony < limit_ ? p_.polyphony : limit_) || !best) best = pickVictim();
+    for (auto& v : v_) { if (!v.active()) { if (!best) best = &v; } else if (!v.fading()) ++busy; }
+    if (busy >= (p_.polyphony < limit_ ? p_.polyphony : limit_)) {
+        Voice* old = pickVictim();
+        if (old && best) old->fadeOut();                 // stary glos cichnie w tle, nowy dostaje wolny
+        else if (old) best = old;
+    }
+    if (!best) for (auto& v : v_) if (v.fading()) { best = &v; break; }
+    if (!best) best = &v_[0];
     best->age = ++clock_;
     best->start(p_, note, vel, lastPitch_, p_.portaAlways, false);
     lastPitch_ = float(note);
@@ -229,7 +242,7 @@ void Synth::renderVoices(float* l, float* r, int n) {
         if (v.active()) v.render(p_, l, r, n, controllers, bpm_, fl);
     }
     if (std::fabs(tail_[0]) + std::fabs(tail_[1]) > 1e-6f) for (int i = 0; i < n; ++i) {
-        l[i] += tail_[0]; r[i] += tail_[1]; tail_[0] *= 0.98f; tail_[1] *= 0.98f;
+        l[i] += tail_[0]; r[i] += tail_[1]; tail_[0] *= 0.993f; tail_[1] *= 0.993f;
     } else tail_[0] = tail_[1] = 0.f;
 }
 

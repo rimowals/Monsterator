@@ -44,7 +44,7 @@ void Effects::reset() {
         for (int& v : apPos_[c]) v = 0;
         hold_[c] = phFb_[c] = dlLen_[c] = dlLp_[c] = dlHp_[c] = 0.f;
     }
-    dlAge_ = preAge_ = 0;                                 // bufory w PSRAM zostaja, ale liczy sie tylko to, co nowe
+    dlAge_ = preAge_ = 0; dlFade_ = 0;                                 // bufory w PSRAM zostaja, ale liczy sie tylko to, co nowe
     env_ = phLfo_ = chLfo_ = distZ_[0] = distZ_[1] = 0.f; cpGain_ = holdPh_ = 1.f;
 }
 
@@ -176,14 +176,23 @@ void Effects::delay(float* l, float* r, int n) {
     constexpr uint32_t M = FxSlow::kDelay - 1, S = FxFast::kSmear - 1;
     const float spb = 60.f / bpm_ * sr_;
     const float want[2] = {clamp(p_.sync ? p_.dlBeatsL * spb : p_.dlSecL * sr_, 32.f, float(M - 2)), clamp(p_.sync ? p_.dlBeatsR * spb : p_.dlSecR * sr_, 32.f, float(M - 2))};
-    for (int c = 0; c < 2; ++c) if (dlLen_[c] != want[c]) dlLen_[c] = want[c];
-    const uint32_t dL = uint32_t(dlLen_[0]), dR = uint32_t(dlLen_[1]);
+    // Zmiana dlugosci (drzacy zegar MIDI, inne tempo) to przejscie miedzy dwoma odczytami w 20 ms, nigdy skok.
+    constexpr int kFade = 1024;
+    if (dlLen_[0] <= 0.f) { dlLen_[0] = want[0]; dlLen_[1] = want[1]; }
+    else if (dlFade_ == 0 && (std::fabs(dlLen_[0] - want[0]) >= 1.f || std::fabs(dlLen_[1] - want[1]) >= 1.f))
+        for (int c = 0; c < 2; ++c) { dlOld_[c] = dlLen_[c]; dlLen_[c] = want[c]; dlFade_ = kFade; }
+    const uint32_t dL = uint32_t(dlLen_[0]), dR = uint32_t(dlLen_[1]), oL = uint32_t(dlOld_[0]), oR = uint32_t(dlOld_[1]);
+    auto at = [&](int c, uint32_t d) { return dlAge_ >= d ? big_->delay[c][(dlW_ - d) & M] : 0.f; };
     const float kl = clamp(kTau * p_.dlHighCutHz / sr_, 0.f, 1.f), kh = clamp(kTau * p_.dlLowCutHz / sr_, 0.f, 1.f);
     const float fb = 0.99f * p_.dlFeedback, sm = p_.dlSmear;
     const Mix mx = mixCos(p_.dlWet); const float wet = mx.wet, dry = mx.dry, sp = p_.dlSpread;
     static const uint32_t ap[2][4] = {{113, 241, 397, 683}, {127, 229, 421, 661}};
     for (int i = 0; i < n; ++i, ++dlW_) {
-        float y[2] = {dlAge_ >= dL ? big_->delay[0][(dlW_ - dL) & M] : 0.f, dlAge_ >= dR ? big_->delay[1][(dlW_ - dR) & M] : 0.f};
+        float y[2] = {at(0, dL), at(1, dR)};
+        if (dlFade_ > 0) {
+            const float k = float(dlFade_--) / float(kFade);
+            y[0] += k * (at(0, oL) - y[0]); y[1] += k * (at(1, oR) - y[1]);
+        }
         if (dlAge_ < M) ++dlAge_;
         for (int c = 0; c < 2; ++c) {                     // filtry i rozmycie siedza w petli
             dlLp_[c] += kl * (y[c] - dlLp_[c]);

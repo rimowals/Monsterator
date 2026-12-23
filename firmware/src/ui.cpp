@@ -155,7 +155,7 @@ void dInfo(const Rect& r, int) {
     snprintf(buf, sizeof buf, "%d", int(model.stats.underruns)); line("Zgubione próbki audio", buf, TEXT);
     snprintf(buf, sizeof buf, "%s, urządzeń %d, MIDI %d", model.vbus ? "zasilanie OK" : "brak zasilania", model.usbDevices, model.usbMidi); line("USB (CN18)", buf);
     snprintf(buf, sizeof buf, "%d brzmień", model.count); line("Bank", model.count ? buf : "brak, wgraj bank.bin", model.count ? GREEN : RED);
-    snprintf(buf, sizeof buf, "%u", unsigned(model.midiSeen)); line("Odebrane nuty MIDI", buf);
+    snprintf(buf, sizeof buf, "%u wł., %u wył., błędy DIN %u", unsigned(model.midiSeen), unsigned(model.midiOff), unsigned(model.dinErrors)); line("Nuty MIDI", buf);
 }
 
 constexpr Rect kPrev{0, 0, 60, 56}, kName{62, 0, 420, 56}, kNext{484, 0, 60, 56};

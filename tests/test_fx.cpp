@@ -30,6 +30,18 @@ int main() {
         int b = 18000; for (int i = 18000; i < 30000; ++i) if (std::fabs(y[size_t(i)]) > std::fabs(y[size_t(b)])) b = i;
         CHECK(a == 12000 && b == 24000 && y[size_t(b)] < y[size_t(a)]);
     });
+    test("Delay: drzace tempo nie trzaska", [] {
+        FxParams p; p.delay = true; p.dlWet = 1; p.dlFeedback = .5f;
+        Effects fx; fx.init(&mem->fast, &mem->slow, 48000); fx.set(p); fx.setTempo(120);
+        float d = 0, last = 0, l[32], r[32];
+        for (int b = 0; b < 6000; ++b) {
+            if (b % 200 == 0) fx.setTempo(120.f + .15f * float(b / 200 % 3 - 1));
+            for (int i = 0; i < 32; ++i) l[i] = r[i] = .3f * float(std::sin(double(b * 32 + i) * .02));
+            fx.process(l, r, 32);
+            for (float v : l) { if (b > 1200) d = std::fmax(d, std::fabs(v - last)); last = v; }
+        }
+        CHECK(d < .02f);
+    });
     test("Wylaczone efekty nie zmieniaja sygnalu", [] {
         std::vector<float> x(4800); for (size_t i = 0; i < x.size(); ++i) x[i] = float(std::sin(double(i) * .05));
         CHECK(run(FxParams{}, x) == x);

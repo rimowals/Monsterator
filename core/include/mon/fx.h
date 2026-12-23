@@ -61,7 +61,7 @@ private:
     float ap_[2][6] = {}, phFb_[2] = {}, phLfo_ = 0.f;
     float chLfo_ = 0.f; uint32_t chW_ = 0;
     float eqZ_[2][4] = {};
-    float dlLen_[2] = {}, dlLp_[2] = {}, dlHp_[2] = {}; uint32_t dlW_ = 0, dlAge_ = 0, preAge_ = 0;   // wiek = probki od resetu: starsze czytamy jako cisze
+    float dlLen_[2] = {}, dlOld_[2] = {}; int dlFade_ = 0; float dlLp_[2] = {}, dlHp_[2] = {}; uint32_t dlW_ = 0, dlAge_ = 0, preAge_ = 0;   // wiek = probki od resetu: starsze czytamy jako cisze
     int combPos_[2][8] = {}, apPos_[2][4] = {}; float combLp_[2][8] = {}; uint32_t preW_ = 0;
     float env_ = 0.f, cpGain_ = 1.f, distZ_[2] = {};
 };

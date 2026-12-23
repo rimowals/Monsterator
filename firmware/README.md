@@ -40,6 +40,6 @@ nanoKONTROL (scena fabryczna): 8 gałek = 8 pokręteł z ekranu, poprzedni/nast�
 | `src/app.cpp` | start, bank, MIDI, pętla główna |
 | `src/ui.cpp` | ekrany PLAY, BANK, INFO |
 | `src/audio.c`, `board.c`, `usb_host.c`, `port/` | sterowniki z SeqH7 |
-| `vendor/` | HAL i CMSIS (ST, ARM), TinyUSB |
+| `vendor/` | HAL i CMSIS (ST, ARM), TinyUSB z poprawką w `hcd_dwc2.c` (szukaj „Monsterator”) |
 
 Ekran INFO pokazuje cykle zmierzone przy starcie: oscylator, filtr, najcięższa nuta, wszystkie efekty.

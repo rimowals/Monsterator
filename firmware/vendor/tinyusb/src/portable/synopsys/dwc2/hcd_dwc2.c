@@ -104,6 +104,8 @@ typedef struct {
   uint16_t xferred_bytes;  // bytes that accumulate transferred though USB bus for the whole hcd_edpt_xfer(), which can
                            // be composed of multiple channel_xfer_start() (retry with NAK/NYET)
   uint16_t fifo_bytes;     // bytes written/read from/to FIFO (may not be transferred on USB bus).
+  uint8_t  nak_seen;       // Monsterator: last bulk IN answer was NAK
+  uint8_t  nak_wait;       // Monsterator: halted, next poll comes from hcd_dwc2_nak_tick()
   uint8_t  retry_disabled; // 1: channel was disabled to throttle a split retry (NAK in / XactErr out); re-arm on its halt
 } hcd_xfer_t;
 
@@ -986,6 +988,7 @@ static bool handle_channel_in_slave(dwc2_regs_t* dwc2, uint8_t ch_id, uint32_t h
     channel_disable(dwc2, channel);
   } else if (hcint & HCINT_NAK) {
     // NAK received, disable channel to flush all posted request and try again
+    xfer->nak_seen = 1;
     if (hcsplt.split_en == 1u) {
       hcsplt.split_compl = 0; // restart with start-split
       channel->hcsplt = hcsplt.value;
@@ -1026,7 +1029,13 @@ static bool handle_channel_in_slave(dwc2_regs_t* dwc2, uint8_t ch_id, uint32_t h
       is_done = true;
     } else {
       // got here due to NAK or NYET
-      channel_xfer_in_retry(dwc2, ch_id, hcint);
+      const bool nak = xfer->nak_seen;
+      xfer->nak_seen = 0;
+      if (nak && edpt->hcchar_bm.ep_type == TUSB_XFER_BULK) {
+        xfer->nak_wait = 1; // Monsterator: idle device, poll again on the next 1 ms tick instead of storming the CPU
+      } else {
+        channel_xfer_in_retry(dwc2, ch_id, hcint);
+      }
     }
   } else if (hcint & HCINT_DATATOGGLE_ERR) {
     channel->hcintmsk &= ~HCINT_DATATOGGLE_ERR;
@@ -1374,6 +1383,26 @@ static void handle_channel_irq(uint8_t rhport, bool in_isr) {
         }
         channel_dealloc(dwc2, ch_id);
       }
+    }
+  }
+}
+
+// Monsterator: re-arm bulk IN channels that were answered with NAK. Call every 1 ms in the context of the USB interrupt.
+void hcd_dwc2_nak_tick(uint8_t rhport);
+void hcd_dwc2_nak_tick(uint8_t rhport) {
+  dwc2_regs_t* dwc2 = DWC2_REG(rhport);
+  const uint8_t max_channel = dwc2_channel_count(dwc2);
+  for (uint8_t ch_id = 0; ch_id < max_channel; ch_id++) {
+    hcd_xfer_t* xfer = &_hcd_data.xfer[ch_id];
+    if (!xfer->allocated || !xfer->nak_wait) {
+      continue;
+    }
+    xfer->nak_wait = 0;
+    if (xfer->closing) {
+      edpt_dealloc(&_hcd_data.edpt[xfer->ep_id]); // unplugged while waiting: nothing is running on the channel
+      channel_dealloc(dwc2, ch_id);
+    } else {
+      channel_send_in_token(dwc2, &dwc2->channel[ch_id]);
     }
   }
 }

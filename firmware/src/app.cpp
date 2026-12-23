@@ -21,7 +21,7 @@ const auto* const kRecords = reinterpret_cast<const Record*>(0x71000010u);
 
 volatile int wanted = -1;                    // program do wczytania (takze z przerwania MIDI)
 volatile uint8_t bankMsb, bankLsb;
-volatile uint32_t notes;
+volatile uint32_t notes, offs;
 struct Edit { volatile bool dirty; volatile float v; };
 Edit edits[engine::ParamCount];              // zmiany z MIDI do pokazania na ekranie
 volatile uint32_t clkCount, clkFirst, clkLastMs; volatile float clkBpm;
@@ -45,7 +45,13 @@ void clockTick() {                           // MIDI Clock: srednia z 24 impulso
     if (++clkCount == 25) {
         const float bpm = 60.f * float(SystemCoreClock) / float(now - clkFirst);
         clkFirst = now; clkCount = 1;
-        if (bpm > 25.f && bpm < 310.f) { const float d = bpm - clkBpm; if (d > 0.05f || d < -0.05f) { clkBpm = bpm; engine::push(Ev::Tempo, 0, bpm); } }
+        if (bpm > 25.f && bpm < 310.f) {     // srednia tlumi drzenie zegara, wieksza zmiana wchodzi od razu
+            static float avg;
+            const float d = bpm - avg;
+            avg = d > 2.f || d < -2.f ? bpm : avg + 0.25f * d;
+            const float e = avg - clkBpm;
+            if (e > 0.15f || e < -0.15f) { clkBpm = avg; engine::push(Ev::Tempo, 0, avg); }
+        }
     }
 }
 
@@ -77,7 +83,7 @@ extern "C" void app_midi(uint8_t from, uint8_t st, uint8_t a, uint8_t b) {
     }
     switch (st & 0xF0u) {
     case 0x90: if (b) { notes = notes + 1; engine::push(Ev::NoteOn, a, float(b)); break; } [[fallthrough]];
-    case 0x80: engine::push(Ev::NoteOff, a); break;
+    case 0x80: offs = offs + 1; engine::push(Ev::NoteOff, a); break;
     case 0xE0: engine::push(Ev::Bend, 0, float((int(b) << 7 | a) - 8192) / 8192.f); break;
     case 0xD0: engine::push(Ev::Touch, 0, float(a) / 127.f); break;
     case 0xC0: selectProgram(((bankLsb ? bankLsb : bankMsb) & 3) * 128 + a); break;
@@ -137,7 +143,7 @@ extern "C" void app_poll(void) {
 
     static uint32_t last;
     const uint32_t now = HAL_GetTick();
-    model.midiSeen = notes;
+    model.midiSeen = notes; model.midiOff = offs; model.dinErrors = board_midi_errors();
     model.extClock = clkBpm > 0.f && now - clkLastMs < 1000u;
     if (clkBpm > 0.f) model.bpm = clkBpm;
     if (now - last >= 200u) {

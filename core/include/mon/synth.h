@@ -19,13 +19,15 @@ public:
     void init(const WaveTables* wt, float sr, uint32_t seed);
     void start(const Patch& p, int note, int vel, float fromPitch, bool glide, bool legato);
     void release();
-    void kill() { cut(); on_ = false; note_ = -1; amp_[0].reset(); amp_[1].reset(); }
+    void kill() { cut(); on_ = fading_ = false; fade_ = 1.f; note_ = -1; amp_[0].reset(); amp_[1].reset(); }
     // Ostatnia wartosc ucietego glosu; silnik wygasza ja w ok. 3 ms zamiast skoku do zera.
     void takeCut(float& l, float& r) { l += cut_[0]; r += cut_[1]; cut_[0] = cut_[1] = 0.f; }
     void render(const Patch& p, float* l, float* r, int n, const struct Controllers& c, float bpm, const float* freeLfo);
     int note() const { return note_; }
     bool gate() const { return gate_; }
     bool active() const { return on_; }
+    void fadeOut() { gate_ = false; fading_ = true; }    // szybkie wyciszenie w ok. 8 ms, potem glos jest wolny
+    bool fading() const { return fading_; }
     float pitch() const { return pitch_; }
     float distMod() const { return distMod_; }
     float phaserMod() const { return phaserMod_; }
@@ -43,7 +45,8 @@ private:
     float sr_ = 48000.f, pitch_ = 60.f, target_ = 60.f, slope_ = 0.f, vel_ = 0.f;
     int note_ = -1;
     uint32_t seed_ = 1;
-    bool gate_ = false, on_ = false;
+    bool gate_ = false, on_ = false, fading_ = false;
+    float fade_ = 1.f;
 };
 
 struct Controllers { float bend = 0.f, modWheel = 0.f, aftertouch = 0.f; };   // -1..1, 0..1, 0..1

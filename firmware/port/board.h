@@ -19,6 +19,7 @@ bool      board_button(void);
 uint16_t *board_fb(void);                /* NULL: brak ekranu albo poprzednia klatka jeszcze czeka */
 void      board_fb_flush(void);
 int       board_touch(board_touch_t t[BOARD_TOUCH_MAX]);
+uint32_t  board_midi_errors(void);         /* bledy wejscia MIDI IN (UART) */
 void     *board_psram(void);             /* pamiec za buforami ekranu, 28 MB */
 #ifdef __cplusplus
 }

@@ -22,7 +22,7 @@ public:
     void advance(float dt) {
         switch (st_) {
         case Attack: {
-            const float T = attackTime(p_.a);
+            const float T = kMin + attackTime(p_.a);
             u_ = T > dt ? u_ + dt / T : 1.f;
             if (u_ >= 1.f) { v_ = 1.f; u_ = 0.f; st_ = Decay; break; }
             const float q = 1.f - u_;
@@ -33,7 +33,7 @@ public:
             step(decayTime(p_.d), dt, 1.f, p_.s);
             break;
         case Release:
-            step(decayTime(p_.r), dt, from_, 0.f);
+            step(3.f * kMin + decayTime(p_.r), dt, from_, 0.f);
             if (u_ >= 1.f) { st_ = Idle; v_ = 0.f; }
             break;
         default: break;
@@ -41,6 +41,7 @@ public:
     }
 
 private:
+    static constexpr float kMin = 0.0007f;              // zerowy atak i release bez trzasku
     enum St { Idle, Attack, Decay, Release };
     void step(float T, float dt, float from, float to) {
         u_ = T > dt ? u_ + dt / T : 1.f;
