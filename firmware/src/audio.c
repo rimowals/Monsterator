@@ -5,7 +5,7 @@
  *   PLL3Q 50 MHz / 4 = MCLK 12.5 MHz = 256 fs -> fs = 48828.125 Hz (PLL3 ustawia lcd_init)
  *
  * Przerwanie SPI6 (priorytet 2) tylko przepisuje probki z bufora do FIFO. Gdy zwolni sie blok,
- * zglasza PendSV (najnizszy priorytet), w ktorym liczy silnik: audio_fill() z engine.cpp.
+ * zglasza PendSV (niski priorytet), w ktorym liczy silnik: audio_fill() z engine.cpp.
  */
 #include "audio.h"
 #include "main.h"
@@ -89,7 +89,7 @@ static void i2s_start(void)
     SPI6_IRQHandler();                                    /* prefill the FIFO */
     SPI6->CR1 = SPI_CR1_SPE | SPI_CR1_CSTART;
 
-    HAL_NVIC_SetPriority(PendSV_IRQn, 15, 0);
+    HAL_NVIC_SetPriority(PendSV_IRQn, 14, 0);           /* nizej jest tylko zadanie USB (15) */
     HAL_NVIC_SetPriority(SPI6_IRQn, 2, 0);
     HAL_NVIC_EnableIRQ(SPI6_IRQn);
 }

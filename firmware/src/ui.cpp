@@ -24,7 +24,7 @@ const char* const kFilter[4] = {"BYPASS", "LP", "BP", "HP"};
 struct Rect { int16_t x, y, w, h; bool in(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; } };
 using Draw = void (*)(const Rect&, int);
 struct Widget { Rect r; Draw d; int arg; };
-char buf[64];
+char buf[80];
 int keyDown[BOARD_TOUCH_MAX];                    // nuta pod palcem, -1 = brak
 
 void box(const Rect& r, uint16_t fill, uint16_t line) { gfx_rect(r.x, r.y, r.w, r.h, fill); gfx_frame(r.x, r.y, r.w, r.h, 1, line); }
@@ -146,8 +146,7 @@ void dInfo(const Rect& r, int) {
     auto cyc = [&](const char* k, float v) { snprintf(buf, sizeof buf, "%d.%d", int(v), int(v * 10.f) % 10); line(k, buf); };
     gfx_text(r.x + 12, y, 24, AMBER, GFX_LEFT, 0, "POMIAR (cykle na próbkę, budżet 12288)"); y += 34;
     cyc("Oscylator, 1 głos", b.osc1); cyc("Oscylator, 2 głosy", b.osc2); cyc("Oscylator, 8 głosów", b.osc8);
-    cyc("Filtr stereo", b.filter); cyc("Najcięższa nuta (32 głosy, 2 filtry)", b.heavyNote); cyc("Wszystkie efekty", b.fxAll); cyc("Budowa tablic fal, ms", b.tableMs);
-    y += 8;
+    cyc("Filtr stereo", b.filter); cyc("Najcięższa nuta (32 głosy, 2 filtry)", b.heavyNote); cyc("Wszystkie efekty", b.fxAll); y += 6;
     gfx_text(r.x + 12, y, 24, AMBER, GFX_LEFT, 0, "STAN"); y += 34;
     snprintf(buf, sizeof buf, "%d%%, szczyt %d%%, USB %d%%", int(model.stats.load * 100.f + .5f), int(model.stats.peak * 100.f + .5f), int(model.usbLoad * 100.f + .5f)); line("Procesor", buf);
     snprintf(buf, sizeof buf, "%d%%", int((1.f - model.stats.limiter) * 100.f + .5f)); line("Ogranicznik ścisza o", buf);
@@ -155,7 +154,8 @@ void dInfo(const Rect& r, int) {
     snprintf(buf, sizeof buf, "%d", int(model.stats.underruns)); line("Zgubione próbki audio", buf, TEXT);
     snprintf(buf, sizeof buf, "%s, urządzeń %d, MIDI %d", model.vbus ? "zasilanie OK" : "brak zasilania", model.usbDevices, model.usbMidi); line("USB (CN18)", buf);
     snprintf(buf, sizeof buf, "%d brzmień", model.count); line("Bank", model.count ? buf : "brak, wgraj bank.bin", model.count ? GREEN : RED);
-    snprintf(buf, sizeof buf, "%u wł., %u wył., błędy DIN %u", unsigned(model.midiSeen), unsigned(model.midiOff), unsigned(model.dinErrors)); line("Nuty MIDI", buf);
+    snprintf(buf, sizeof buf, "%u wł., %u wył., ekran %u ms", unsigned(model.midiSeen), unsigned(model.midiOff), unsigned(model.loopMs)); line("Nuty MIDI", buf);
+    snprintf(buf, sizeof buf, "%u / %u / %u", unsigned(model.usbXact), unsigned(model.usbToggle), unsigned(model.dinErrors)); line("Błędy MIDI: USB / powtórki / DIN", buf, model.usbXact + model.usbToggle + model.dinErrors ? YELLOW : TEXT);
 }
 
 constexpr Rect kPrev{0, 0, 60, 56}, kName{62, 0, 420, 56}, kNext{484, 0, 60, 56};

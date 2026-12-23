@@ -27,6 +27,7 @@ volatile uint32_t qw, qr;
 Patch staged;
 volatile bool stagedFull;
 bool held[128], sustained[128], pedal;
+uint32_t block, onBlock[128];               // w ktorym bloku zaczela sie nuta
 float volume = 0.7f;
 volatile float vLoad, vPeak, vGain = 1.f;
 volatile int vVoices, vLimit = 16;
@@ -45,10 +46,13 @@ void handle(const Msg& m) {
     switch (m.e) {
     case Ev::NoteOn:
         if (held[m.a]) syn->noteOff(m.a);
-        held[m.a] = true; sustained[m.a] = false;
+        held[m.a] = true; sustained[m.a] = false; onBlock[m.a] = block;
         syn->noteOn(m.a, int(m.v));
         break;
-    case Ev::NoteOff: if (held[m.a]) noteOff(m.a); break;
+    case Ev::NoteOff:                                      // nuta trwa co najmniej jeden blok
+        if (held[m.a] && onBlock[m.a] == block) engine::push(Ev::NoteOff, m.a);
+        else if (held[m.a]) noteOff(m.a);
+        break;
     case Ev::Bend:    syn->controllers.bend = m.v; break;
     case Ev::Mod:     syn->controllers.modWheel = m.v; break;
     case Ev::Touch:   syn->controllers.aftertouch = m.v; break;
@@ -229,7 +233,8 @@ static void limiter(int16_t* lr) {
 
 extern "C" void audio_fill(int16_t* lr) {
     const uint32_t t0 = cycles();
-    while (qr != qw) { const Msg m = q[qr % kQueue]; ++qr; handle(m); }
+    ++block;
+    for (const uint32_t end = qw; qr != end;) { const Msg m = q[qr % kQueue]; ++qr; handle(m); }
     syn->render(bufL, bufR, int(AUDIO_BLOCK));
     limiter(lr);
     const float budget = float(SystemCoreClock) / AUDIO_FS * float(AUDIO_BLOCK);

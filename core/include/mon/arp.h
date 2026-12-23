@@ -121,6 +121,8 @@ private:
     Held held_[kMaxHeld]; int heldCount_ = 0;
     uint8_t holdVel_ = 100;
     bool down_[128] = {}; int physDown_ = 0;
+    bool late_[128] = {}, fresh_ = false;                // puszczone, zanim zagral pierwszy krok
+    void drop(uint8_t note);
 
     Held seq_[kMaxSeq]; int seqLen_ = 0;
     Held sorted_[kMaxHeld];

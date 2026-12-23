@@ -9,7 +9,8 @@
  *   2. Clocks the internal HS PHY from the 24 MHz HSE (Boot runs on HSI).
  *   3. Runs TinyUSB as host: hub and USB-MIDI. Messages go to app_midi().
  *
- * Everything runs from the main loop (usb_host_task). From SeqH7.
+ * The TinyUSB task runs in its own low priority interrupt (below audio, above the main loop): a small keyboard
+ * buffer overflows and notes get lost if the next read waits until the screen has been drawn.
  */
 #include "usb_host.h"
 #include "main.h"
@@ -140,6 +141,8 @@ bool usb_host_init(void)
     HAL_NVIC_SetPriority(OTG_HS_IRQn, 5, 0);  /* below TIM2 / UART7 (0): timing first */
     const tusb_rhport_init_t rh = { .role = TUSB_ROLE_HOST, .speed = TUSB_SPEED_HIGH };
     tusb_init(BOARD_TUH_RHPORT, &rh);
+    HAL_NVIC_SetPriority(TIM7_IRQn, 15, 0);
+    HAL_NVIC_EnableIRQ(TIM7_IRQn);
     return vbus_ok;
 }
 
@@ -167,7 +170,6 @@ static void vbus_watch(void)
 void usb_host_task(void)
 {
     vbus_watch();
-    tuh_task();
 }
 
 /* An idle MIDI device answers every poll with NAK and stock TinyUSB (slave mode) polls again at once from the
@@ -183,7 +185,11 @@ void OTG_HS_IRQHandler(void)
     if (nak_tick) { nak_tick = false; hcd_dwc2_nak_tick(BOARD_TUH_RHPORT); }
     tuh_int_handler(BOARD_TUH_RHPORT, true);
     isr_cycles += DWT->CYCCNT - t;
+    NVIC_SetPendingIRQ(TIM7_IRQn);
 }
+
+/* TIM7 itself is not used, only its interrupt line. */
+void TIM7_IRQHandler(void) { tuh_task(); }
 
 void usb_host_tick(void)                      /* SysTick, 1 kHz */
 {
@@ -191,9 +197,13 @@ void usb_host_tick(void)                      /* SysTick, 1 kHz */
     isr_cycles = 0;
     if (NVIC_GetEnableIRQ(OTG_HS_IRQn)) {     /* enabled once TinyUSB runs */
         nak_tick = true;
-        NVIC_SetPendingIRQ(OTG_HS_IRQn);
+        NVIC_SetPendingIRQ(OTG_HS_IRQn);  /* this also runs the task every 1 ms */
     }
 }
+
+extern volatile uint32_t hcd_dwc2_xact_errors, hcd_dwc2_toggle_errors;
+uint32_t usb_host_xact_errors(void)   { return hcd_dwc2_xact_errors; }
+uint32_t usb_host_toggle_errors(void) { return hcd_dwc2_toggle_errors; }
 
 float usb_host_load(void) { return (float)isr_last * 1000.f / (float)SystemCoreClock; }
 

@@ -139,6 +139,8 @@ extern "C" void app_init(void) {
 }
 
 extern "C" void app_poll(void) {
+    static uint32_t loopLast, loopMax;          // najdluzszy obieg petli: tyle potrafi trwac rysowanie
+    { const uint32_t t = HAL_GetTick(); if (t - loopLast > loopMax) loopMax = t - loopLast; loopLast = t; }
     usb_host_task();
     ui::touch();
 
@@ -166,6 +168,8 @@ extern "C" void app_poll(void) {
         last = now;
         model.stats = engine::stats();
         model.usbLoad = usb_host_load();
+        model.usbXact = usb_host_xact_errors(); model.usbToggle = usb_host_toggle_errors();
+        model.loopMs = loopMax; loopMax = 0;
         board_led(0, model.stats.voices > 0);                    // zielona: gra
         board_led(2, model.stats.peak > 0.93f);                  // czerwona: za malo procesora
     }

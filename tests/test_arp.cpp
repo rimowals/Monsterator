@@ -135,6 +135,13 @@ int main() {
             CHECK(count > 4790 && count < 4815); std::printf("     %s: %ld krokow, najgorsze odchylenie %.2f ms\n", run ? "transport gra" : "sam zegar", count, double(worst) / 48.0); CHECK(worst < 120);      // 2.5 ms po 10 minutach
         }
     });
+    test("Krotkie dotkniecie gra raz i sie konczy", [] {
+        Arpeggiator a; a.setSampleRate(48000); a.setTempo(120);
+        a.noteOn(60, 100); a.noteOff(60);
+        Rec r; run(a, r, kStep * 4); CHECK(r.ons() == (std::vector<int>{60})); CHECK(r.ev.size() == 2);
+        a.noteOn(62, 100); a.noteOn(65, 100); a.noteOff(65); run(a, r, kStep * 3);
+        a.noteOff(62); const size_t k = r.ev.size(); run(a, r, kStep * 3); CHECK(k > 4 && r.ev.size() <= k + 1);
+    });
     test("Numery trybow zgodne z bankiem", [] {
         CHECK(int(ArpMode::DownUp) == 4 && int(ArpMode::Random) == 6 && int(ArpMode::Ordered) == 7);
         CHECK(int(ArpMode::Step) == 8 && int(ArpMode::Chord) == 9);

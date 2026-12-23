@@ -115,6 +115,7 @@ typedef struct {
 } hcd_data_t;
 
 static hcd_data_t _hcd_data;
+volatile uint32_t hcd_dwc2_xact_errors, hcd_dwc2_toggle_errors; // Monsterator: shown on the INFO screen
 static tuh_configure_dwc2_t _tuh_cfg = {.use_hs_phy = TUH_OPT_HIGH_SPEED};
 
 //--------------------------------------------------------------------
@@ -973,6 +974,7 @@ static bool handle_channel_in_slave(dwc2_regs_t* dwc2, uint8_t ch_id, uint32_t h
     } else if (hcint & HCINT_BABBLE_ERR) {
       xfer->result = XFER_RESULT_FAILED;
     } else if (hcint & HCINT_XACT_ERR) {
+      hcd_dwc2_xact_errors++;
       xfer->err_count++;
       channel->hcintmsk |= HCINT_ACK;
     } else {
@@ -1039,6 +1041,7 @@ static bool handle_channel_in_slave(dwc2_regs_t* dwc2, uint8_t ch_id, uint32_t h
     }
   } else if (hcint & HCINT_DATATOGGLE_ERR) {
     channel->hcintmsk &= ~HCINT_DATATOGGLE_ERR;
+    hcd_dwc2_toggle_errors++;
     xfer->err_count = 0;
     hcsplt.split_compl = 0; // restart with start-split
     channel->hcsplt = hcsplt.value;

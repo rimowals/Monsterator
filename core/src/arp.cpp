@@ -9,6 +9,8 @@ inline int clampNote(int n) { return n < 0 ? 0 : (n > 127 ? 127 : n); }
 
 void Arpeggiator::noteOn(uint8_t note, uint8_t vel) {
     note &= 0x7F;
+    late_[note] = false;
+    if (!running_) fresh_ = true;
     // Latch: nowy akord po puszczeniu wszystkich klawiszy zastepuje zapamietany.
     if (p_.hold && physDown_ == 0) heldCount_ = 0;
     if (!down_[note]) { down_[note] = true; ++physDown_; }
@@ -23,6 +25,11 @@ void Arpeggiator::noteOff(uint8_t note) {
     note &= 0x7F;
     if (down_[note]) { down_[note] = false; --physDown_; }
     if (p_.hold) return;
+    if (fresh_) { late_[note] = true; return; }          // krotkie dotkniecie tez ma zagrac
+    drop(note);
+}
+
+void Arpeggiator::drop(uint8_t note) {
     for (int i = 0; i < heldCount_; ++i)
         if (held_[i].note == note) {
             for (int j = i + 1; j < heldCount_; ++j) held_[j - 1] = held_[j];
@@ -35,6 +42,8 @@ void Arpeggiator::noteOff(uint8_t note) {
 void Arpeggiator::reset() {
     heldCount_ = physDown_ = seqLen_ = offCount_ = 0;
     for (bool& d : down_) d = false;
+    for (bool& d : late_) d = false;
+    fresh_ = false;
     running_ = false; dirty_ = true;
 }
 
@@ -53,7 +62,7 @@ void Arpeggiator::rebuild() {
     // Hold wylaczony w trakcie: zostaja tylko fizycznie trzymane klawisze.
     if (!p_.hold) {
         int k = 0;
-        for (int i = 0; i < heldCount_; ++i) if (down_[held_[i].note]) held_[k++] = held_[i];
+        for (int i = 0; i < heldCount_; ++i) if (down_[held_[i].note] || late_[held_[i].note]) held_[k++] = held_[i];
         heldCount_ = k;
     }
 
@@ -228,6 +237,12 @@ void Arpeggiator::process(uint32_t frames, NoteSink& out) {
             offs_[oi] = offs_[--offCount_];
         } else {
             tick(t, f, out);
+            if (fresh_) {
+                fresh_ = false;
+                for (int n = 0; n < 128; ++n) if (late_[n]) { late_[n] = false; drop(uint8_t(n)); }
+                if (dirty_) rebuild();
+                if (heldCount_ == 0) running_ = false;
+            }
         }
     }
     now_ += frames;
