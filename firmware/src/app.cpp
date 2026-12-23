@@ -25,6 +25,7 @@ volatile uint32_t notes, offs;
 struct Edit { volatile bool dirty; volatile float v; };
 Edit edits[engine::ParamCount];              // zmiany z MIDI do pokazania na ekranie
 volatile uint32_t clkCount, clkFirst, clkLastMs; volatile float clkBpm;
+volatile uint8_t clkFrom; volatile bool clkRun, clkAlive;
 
 void initPatch(mon::Patch& p) {              // gdy nie ma banku: supersaw przez filtr
     p = mon::Patch{};
@@ -70,7 +71,20 @@ void editSwitch(int i, bool on) { engine::setSw(model.patch, i, on); engine::pus
 extern "C" void app_usb_status(bool vbus, uint8_t devices, uint8_t midi) { model.vbus = vbus; model.usbDevices = devices; model.usbMidi = midi; }
 
 extern "C" void app_midi(uint8_t from, uint8_t st, uint8_t a, uint8_t b) {
-    if (st >= 0xF8u) { if (st == 0xF8u) clockTick(); return; }
+    if (st == 0xF2u || st >= 0xF8u) {         // zegar bierzemy z jednego zrodla, inne dopiero gdy ono zamilknie
+        if (st == 0xFEu || st == 0xFFu) return;
+        if (from != clkFrom && HAL_GetTick() - clkLastMs < 500u) return;
+        clkFrom = from;
+        switch (st) {
+        case 0xF8: clockTick(); clkAlive = true; engine::push(Ev::Clock, engine::Pulse); break;
+        case 0xFA: engine::push(Ev::Clock, engine::Start); clkRun = true; break;
+        case 0xFB: engine::push(Ev::Clock, engine::Continue); clkRun = true; break;
+        case 0xFC: engine::push(Ev::Clock, engine::Stop); clkRun = false; break;
+        case 0xF2: engine::push(Ev::Clock, engine::Locate, float(int(b & 0x7Fu) << 7 | (a & 0x7Fu))); break;
+        default: break;
+        }
+        return;
+    }
     a &= 0x7Fu; b &= 0x7Fu;
     if (from == MIDI_FROM_NANO1 || from == MIDI_FROM_NANO2) {           // fabryczna scena Korga
         if ((st & 0xF0u) != 0xB0u) return;
@@ -145,6 +159,8 @@ extern "C" void app_poll(void) {
     const uint32_t now = HAL_GetTick();
     model.midiSeen = notes; model.midiOff = offs; model.dinErrors = board_midi_errors();
     model.extClock = clkBpm > 0.f && now - clkLastMs < 1000u;
+    if (clkAlive && now - clkLastMs > 500u) { clkAlive = clkRun = false; engine::push(Ev::Clock, engine::Lost); }
+    model.running = clkRun;
     if (clkBpm > 0.f) model.bpm = clkBpm;
     if (now - last >= 200u) {
         last = now;

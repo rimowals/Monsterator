@@ -5,7 +5,8 @@
 
 namespace engine {
 
-enum class Ev : uint8_t { NoteOn, NoteOff, Bend, Mod, Touch, Sustain, Tempo, Param, Switch, Load, Panic };
+enum class Ev : uint8_t { NoteOn, NoteOff, Bend, Mod, Touch, Sustain, Tempo, Param, Switch, Load, Panic, Clock };
+enum ClockMsg : uint8_t { Pulse, Start, Continue, Stop, Lost, Locate };   // Locate: v = szesnastki
 enum Param : uint8_t { Cutoff, Reso, Attack, Decay, Release, LfoGain, DelayWet, ReverbWet, ParamCount, Volume = 32 };
 enum Switch : uint8_t { SwArp, SwDist, SwPhaser, SwChorus, SwEq, SwDelay, SwReverb, SwComp, SwitchCount };
 

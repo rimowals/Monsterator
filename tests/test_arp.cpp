@@ -1,5 +1,6 @@
 // Testy arpeggiatora: g++ (Makefile) albo CMake (cel test_arp).
 #include "mon/arp.h"
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
@@ -111,6 +112,27 @@ int main() {
             Rec r; run(a, r, kStep * 2);
             std::vector<int> v; for (auto& e : r.ev) if (e.on) v.push_back(e.vel);
             CHECK(v.size() == 2 && v[1] == want[s]);
+        }
+    });
+    test("Zegar MIDI: 10 minut bez rozjazdu, drzenie tlumione", [] {
+        // Prawdziwe tempo 120.1, arpeggiator mysli, ze 120. Impulsy drza o +/- 1.5 ms.
+        for (int run = 0; run < 2; ++run) {
+            Arpeggiator a; a.setSampleRate(48000); a.setTempo(120); a.params().rateBeats = 0.25f;
+            MidiClock c; const double pulse = 48000 * 60 / 120.1 / 24; double next = 0; uint32_t rng = 1;
+            if (run) c.start();
+            long now = 0, worst = 0, count = 0; bool down = false; long origin = 0;
+            while (now < 48000L * 600) {
+                rng = rng * 1664525u + 1013904223u;
+                while (next + double(rng >> 16) / 65536.0 * 144 - 72 <= double(now)) { if (c.pulse()) a.restart(); next += pulse; }
+                if (!down && now > 48000) { a.noteOn(60, 100); down = true; origin = now; }
+                Rec r; a.sync(c); a.process(32, r); c.advance(32 * 120.0 / (60 * 48000.0));
+                for (auto& e : r.ev) if (e.on) {
+                    const double x = (double(now + long(e.t)) - (run ? 0 : double(origin))) / (pulse * 6);
+                    const long d = long(std::fabs(x - std::floor(x + .5)) * pulse * 6); if (count > 8 && d > worst) worst = d; ++count;
+                }
+                now += 32;
+            }
+            CHECK(count > 4790 && count < 4815); std::printf("     %s: %ld krokow, najgorsze odchylenie %.2f ms\n", run ? "transport gra" : "sam zegar", count, double(worst) / 48.0); CHECK(worst < 120);      // 2.5 ms po 10 minutach
         }
     });
     test("Numery trybow zgodne z bankiem", [] {

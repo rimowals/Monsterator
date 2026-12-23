@@ -48,6 +48,34 @@ protected:
     ~NoteSink() = default;
 };
 
+// Polozenie w takcie wedlug zegara MIDI (24 impulsy na cwiercnute). Impulsy drza, wiec polozenie plynie rownym
+// tempem i jest tylko lagodnie dociagane do nich.
+class MidiClock {
+public:
+    void start()    { count_ = -1; armed_ = true; }      // zero wypada na najblizszym impulsie
+    void resume()   { armed_ = true; }
+    void stop()     { running_ = armed_ = false; }
+    void locate(int sixteenths) { count_ = sixteenths * 6 - 1; }
+    void lost()     { locked_ = running_ = armed_ = false; }
+    bool pulse() {                                       // true: wlasnie ruszyl transport
+        ++count_;
+        const double b = count_ / 24.0, e = b - pos_;
+        const bool go = armed_;
+        if (go || !locked_ || e > 0.25 || e < -0.25) pos_ = b; else pos_ += 0.12 * e;
+        locked_ = true;
+        if (go) { armed_ = false; running_ = true; }
+        return go;
+    }
+    void advance(double beats) { if (locked_) pos_ += beats; }
+    bool locked() const  { return locked_; }
+    bool running() const { return running_; }
+    double pos() const   { return pos_; }                // cwiercnuty
+private:
+    int count_ = -1;
+    double pos_ = 0;
+    bool locked_ = false, running_ = false, armed_ = false;
+};
+
 class Arpeggiator {
 public:
     static constexpr int kMaxHeld = 16;
@@ -65,6 +93,11 @@ public:
 
     // Przesuwa czas o 'frames' probek i wysyla nuty do 'out' z dokladnoscia do probki.
     void process(uint32_t frames, NoteSink& out);
+
+    // Przed kazdym process(): polozenie zegara. Gdy sekwencer gra, kroki leza na jego siatce;
+    // gdy tylko nadaje zegar, siatka zaczyna sie od nacisnietego klawisza, ale nie rozjezdza sie z zegarem.
+    void sync(const MidiClock& c) { locked_ = c.locked(); onGrid_ = c.running(); beat_ = c.pos(); }
+    void restart() { running_ = false; }                 // Start w sekwencerze: wzor od poczatku
 
     void allNotesOff(uint32_t frame, NoteSink& out);
     void reset();
@@ -96,6 +129,7 @@ private:
 
     uint64_t now_ = 0;
     double gridTime_ = 0, nextTick_ = 0;
+    double beat_ = 0, origin_ = 0; bool locked_ = false, onGrid_ = false, wasLocked_ = false;
     bool running_ = false, dirty_ = true;
     int stepIdx_ = 0, seqIdx_ = 0, wrapCount_ = 0, chordOct_ = 0;
     uint32_t tickCount_ = 0, rng_ = 0x12345678u;

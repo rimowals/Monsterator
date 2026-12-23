@@ -251,7 +251,8 @@ void Synth::render(float* l, float* r, int frames) {
     for (int pos = 0; pos < frames;) {
         const int n = frames - pos < kBlock ? frames - pos : kBlock;
         evCount_ = 0;
-        if (p_.arpOn) arp_.process(uint32_t(n), *this);
+        if (p_.arpOn) { arp_.sync(clock); arp_.process(uint32_t(n), *this); }
+        clock.advance(double(n) * double(bpm_) / (60.0 * double(sr_)));
         int at = 0;
         for (int e = 0; e < evCount_; ++e) {             // blok dzielony dokladnie w miejscu zdarzenia
             if (ev_[e].frame > at) { renderVoices(l + pos + at, r + pos + at, ev_[e].frame - at); at = ev_[e].frame; }

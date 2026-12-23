@@ -45,7 +45,7 @@ void dName(const Rect& r, int) {
 void dTempo(const Rect& r, int) {
     box(r, PANEL, LINE);
     snprintf(buf, sizeof buf, "%d.%d", int(model.bpm), int(model.bpm * 10.f) % 10);
-    gfx_text(r.x + 6, r.y + 6, 16, DIM, GFX_LEFT, 0, "BPM"); gfx_text(r.x + r.w - 6, r.y + 6, 16, model.extClock ? GREEN : DIM, GFX_RIGHT, 0, model.extClock ? "EXT" : "INT");
+    gfx_text(r.x + 6, r.y + 6, 16, DIM, GFX_LEFT, 0, "BPM"); gfx_text(r.x + r.w - 6, r.y + 6, 16, model.extClock ? GREEN : DIM, GFX_RIGHT, 0, !model.extClock ? "INT" : model.running ? "PLAY" : "EXT");
     gfx_text(r.x + r.w / 2, r.y + 24, 24, TEXT, GFX_CENTER, 0, buf);
 }
 void dCpu(const Rect& r, int) {

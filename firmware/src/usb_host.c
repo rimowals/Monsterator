@@ -245,7 +245,7 @@ void tuh_midi_rx_cb(uint8_t idx, uint32_t xferred_bytes)
     while ((n = tuh_midi_packet_read_n(idx, pkt, sizeof pkt)) > 0u) {
         for (uint32_t i = 0; i + 4u <= n; i += 4u) {
             uint8_t cin = pkt[i] & 0x0Fu;
-            if ((cin >= 0x8u && cin <= 0xEu) || (cin == 0xFu && pkt[i + 1] >= 0xF8u)) {
+            if ((cin == 0x3u && pkt[i + 1] == 0xF2u) || (cin >= 0x8u && cin <= 0xEu) || (cin == 0xFu && pkt[i + 1] >= 0xF8u)) {
                 app_midi(idx < CFG_TUH_MIDI ? kind[idx] : MIDI_FROM_KEYS, pkt[i + 1], pkt[i + 2], pkt[i + 3]);
             }
         }

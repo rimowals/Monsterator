@@ -32,6 +32,10 @@ MIDI: Bank Select (CC0 lub CC32, 0–3) i Program Change, pitch bend, CC1, after
 CC74 cutoff, CC71 rezonans, CC73/75/72 attack/decay/release, CC76 LFO1, CC94 delay, CC91 reverb, MIDI Clock.
 nanoKONTROL (scena fabryczna): 8 gałek = 8 pokręteł z ekranu, poprzedni/następny utwór = zmiana brzmienia.
 
+Zegar MIDI: przy sygnale Start arpeggiator zaczyna wzór od początku i trzyma się siatki sekwencera (na ekranie PLAY).
+Klawisz naciśnięty tuż po kroku gra od razu, później czeka na następny krok. Przy samym zegarze (EXT) gra od razu
+po naciśnięciu i nie rozjeżdża się z zegarem. Zegar bierze z jednego urządzenia naraz.
+
 ## Pliki
 
 | Plik | Rola |

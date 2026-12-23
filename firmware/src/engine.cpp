@@ -74,6 +74,17 @@ void handle(const Msg& m) {
         for (bool& h : held) h = false;
         stagedFull = false;
         break;
+    case Ev::Clock:
+        switch (m.a) {
+        case engine::Pulse:    syn->clockPulse(); break;
+        case engine::Start:    syn->clock.start(); break;
+        case engine::Continue: syn->clock.resume(); break;
+        case engine::Stop:     syn->clock.stop(); break;
+        case engine::Lost:     syn->clock.lost(); break;
+        case engine::Locate:   syn->clock.locate(int(m.v)); break;
+        default: break;
+        }
+        break;
     case Ev::Panic:
         syn->allNotesOff();
         for (int i = 0; i < 128; ++i) held[i] = sustained[i] = false;

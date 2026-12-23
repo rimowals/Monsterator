@@ -70,6 +70,8 @@ public:
     Patch& live() { return p_; }                         // zmiany podczas grania (ten sam watek co render)
     void applyLive() { fx_.set(p_.fx); arp_.params() = p_.arp; }
     Controllers controllers;
+    MidiClock clock;
+    void clockPulse() { if (clock.pulse()) arp_.restart(); }
 
 private:
     void noteOn(uint32_t f, uint8_t n, uint8_t v) override;   // zdarzenia z arpeggiatora

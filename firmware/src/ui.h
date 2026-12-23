@@ -6,7 +6,7 @@
 struct Model {                       // stan petli glownej, pokazywany na ekranie
     mon::Patch patch;
     int  program = 0, count = 0;     // count = 0: brak banku w pamieci
-    float bpm = 120.f; bool extClock = false;
+    float bpm = 120.f; bool extClock = false, running = false;
     bool audioOk = false, vbus = false; int usbDevices = 0, usbMidi = 0;
     uint32_t midiOff = 0, dinErrors = 0;
     uint32_t midiSeen = 0;           // rosnie z kazda nuta

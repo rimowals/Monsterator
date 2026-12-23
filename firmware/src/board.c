@@ -64,12 +64,13 @@ void board_midi_start(void) { rx_next(); }
 static void midi_byte(uint8_t b)
 {
     if (b >= 0xF8u) { app_midi(MIDI_FROM_DIN, b, 0, 0); return; }   /* zegar moze wpasc w srodek komunikatu */
-    if (b >= 0x80u) { status = b < 0xF0u ? b : 0u; have1 = false; return; }
+    if (b >= 0x80u) { status = (b < 0xF0u || b == 0xF2u) ? b : 0u; have1 = false; return; }
     if (status == 0u) return;
     if ((status & 0xE0u) == 0xC0u) { app_midi(MIDI_FROM_DIN, status, b, 0); return; }
     if (!have1) { data1 = b; have1 = true; return; }
     have1 = false;
     app_midi(MIDI_FROM_DIN, status, data1, b);
+    if (status == 0xF2u) status = 0u;
 }
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *h)

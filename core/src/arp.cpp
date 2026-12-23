@@ -1,4 +1,5 @@
 #include "mon/arp.h"
+#include <cmath>
 
 namespace mon {
 
@@ -185,14 +186,32 @@ void Arpeggiator::tick(double t, uint32_t frame, NoteSink& out) {
 void Arpeggiator::process(uint32_t frames, NoteSink& out) {
     if (dirty_) rebuild();
 
-    if (!running_ && heldCount_ > 0) {           // start od razu po nacisnieciu (TODO: opcja startu na siatce)
+    const bool lock = locked_ && p_.rateSeconds <= 0.f;
+    const double spb = double(sr_) * 60.0 / double(bpm_), rate = double(p_.rateBeats);
+    if (!running_ && heldCount_ > 0) {
         running_ = true;
         gridTime_ = nextTick_ = double(now_);
+        origin_ = beat_;                         // sam zegar: start od razu, siatka od tej chwili
+        if (lock && onGrid_) {                   // sekwencer gra: tuz po linii gramy od razu, inaczej na nastepnej
+            const double x = beat_ / rate, late = x - std::floor(x);
+            origin_ = 0.0;
+            gridTime_ -= late * rate * spb;
+            if (late > 0.35) gridTime_ += rate * spb;
+            nextTick_ = gridTime_;
+        }
         stepIdx_ = seqIdx_ = wrapCount_ = chordOct_ = 0;
         tickCount_ = 0;
     } else if (running_ && heldCount_ == 0) {
         running_ = false;                        // zaplanowane note-off i tak dojda
     }
+
+    if (running_ && lock) {                      // dociagniecie siatki do zegara
+        const double g = beat_ + (gridTime_ - double(now_)) / spb;
+        if (!wasLocked_) origin_ = onGrid_ ? 0.0 : g;
+        const double x = (g - origin_) / rate, err = (std::floor(x + 0.5) - x) * rate * spb;
+        gridTime_ += err; nextTick_ += err;
+    }
+    wasLocked_ = lock;
 
     const double start = double(now_);
     const double end = start + frames;
