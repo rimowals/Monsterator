@@ -125,6 +125,7 @@ static bool     vbus_ok;
 static uint8_t  dev_count;
 static uint8_t  midi_count;
 static uint8_t  kind[CFG_TUH_MIDI];           /* MIDI_FROM_... */
+static bool     own_clock[CFG_TUH_MIDI];      /* M-Audio Oxygen: sends its own clock all the time, not a master */
 
 static void publish(void) { app_usb_status(vbus_ok, dev_count, midi_count); }
 
@@ -236,6 +237,7 @@ void tuh_midi_mount_cb(uint8_t idx, const tuh_midi_mount_cb_t *info)
     if (idx >= CFG_TUH_MIDI) return;
     (void)tuh_vid_pid_get(info->daddr, &vid, &pid);
     kind[idx] = vid != 0x0944u ? MIDI_FROM_KEYS : pid == 0x0117u ? MIDI_FROM_NANO2 : MIDI_FROM_NANO1;
+    own_clock[idx] = vid == 0x0763u;
     midi_count++;
     publish();
 }
@@ -255,9 +257,14 @@ void tuh_midi_rx_cb(uint8_t idx, uint32_t xferred_bytes)
     while ((n = tuh_midi_packet_read_n(idx, pkt, sizeof pkt)) > 0u) {
         for (uint32_t i = 0; i + 4u <= n; i += 4u) {
             uint8_t cin = pkt[i] & 0x0Fu;
-            if ((cin == 0x3u && pkt[i + 1] == 0xF2u) || (cin >= 0x8u && cin <= 0xEu) || (cin == 0xFu && pkt[i + 1] >= 0xF8u)) {
-                app_midi(idx < CFG_TUH_MIDI ? kind[idx] : MIDI_FROM_KEYS, pkt[i + 1], pkt[i + 2], pkt[i + 3]);
-            }
+            const uint8_t cable = pkt[i] >> 4, st = pkt[i + 1];
+            const bool rt = (cin == 0x3u && st == 0xF2u) || (cin == 0xFu && st >= 0xF8u);
+            if (!rt && (cin < 0x8u || cin > 0xEu)) continue;
+            /* Port 1 has the keys. The others of e.g. an Oxygen Pro are DAW control and also look like notes. */
+            const bool use = cable == 0u && !(rt && idx < CFG_TUH_MIDI && own_clock[idx]);
+            const uint8_t from = idx < CFG_TUH_MIDI ? kind[idx] : MIDI_FROM_KEYS;
+            app_midi_log(from, (uint8_t)(cable + 1u), st, pkt[i + 2], pkt[i + 3], use);
+            if (use) app_midi(from, st, pkt[i + 2], pkt[i + 3]);
         }
     }
 }

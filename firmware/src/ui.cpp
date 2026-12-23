@@ -16,7 +16,7 @@ constexpr uint16_t AMBER = 0xF529, CYAN = 0x4E1C, GREEN = 0x6E91, YELLOW = 0xF60
 
 const char* const kParam[8] = {"CUTOFF", "RESO", "ATTACK", "DECAY", "RELEASE", "LFO1", "DELAY", "REVERB"};
 const char* const kSwitch[8] = {"ARP", "DIST", "PHAS", "CHOR", "EQ", "DLY", "REV", "COMP"};
-const char* const kPage[4] = {"PLAY", "BANK", "INFO", "PANIC"};
+const char* const kPage[5] = {"PLAY", "BANK", "INFO", "PANIC", "MIDI"};
 const char* const kWave[8] = {"SINE", "SAW", "TRI", "PULSE", "HPULSE", "QPULSE", "TRISAW", "NOISE"};
 const char* const kMode[10] = {"Up", "Down", "Up/Down", "Up/Down2", "Down/Up", "Down/Up2", "Random", "Ordered", "Step", "Chord"};
 const char* const kFilter[4] = {"BYPASS", "LP", "BP", "HP"};
@@ -158,6 +158,36 @@ void dInfo(const Rect& r, int) {
     snprintf(buf, sizeof buf, "%u / %u / %u", unsigned(model.usbXact), unsigned(model.usbToggle), unsigned(model.dinErrors)); line("Błędy MIDI: USB / powtórki / DIN", buf, model.usbXact + model.usbToggle + model.dinErrors ? YELLOW : TEXT);
 }
 
+// Podglad MIDI: najnowsze na gorze. Odrzucone (inne porty niz 1) sa przygaszone.
+constexpr int kLogRows = 15;
+void dMidiHead(const Rect& r, int) {
+    gfx_rect(r.x, r.y, r.w, r.h, BG);
+    gfx_text(r.x + 12, r.y + 4, 24, AMBER, GFX_LEFT, 0, "PODGLĄD MIDI");
+    snprintf(buf, sizeof buf, "wł. %u   wył. %u   błędy %u/%u/%u", unsigned(model.midiSeen), unsigned(model.midiOff), unsigned(model.usbXact), unsigned(model.usbToggle), unsigned(model.dinErrors));
+    gfx_text(r.x + r.w - 8, r.y + 10, 16, DIM, GFX_RIGHT, 0, buf);
+}
+void dMidiRow(const Rect& r, int i) {
+    gfx_rect(r.x, r.y, r.w, r.h, BG);
+    const uint32_t n = midiLogCount;
+    if (uint32_t(i) >= n) return;
+    const MidiLog e = midiLog[(n - 1u - uint32_t(i)) % kMidiLog];
+    static const char* const src[4] = {"DIN", "USB", "nano1", "nano2"};
+    static const char* const note[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    const int type = e.st >> 4; const bool on = type == 9 && e.b;
+    const uint16_t c = !e.used ? OFF : on ? GREEN : type == 8 || type == 9 ? YELLOW : TEXT;
+    snprintf(buf, sizeof buf, "%u.%03u", unsigned(e.ms / 1000u), unsigned(e.ms % 1000u)); gfx_text(r.x + 100, r.y + 4, 16, DIM, GFX_RIGHT, 0, buf);
+    snprintf(buf, sizeof buf, "%s port %d", src[e.from & 3], e.port); gfx_text(r.x + 124, r.y + 4, 16, e.used ? DIM : OFF, GFX_LEFT, 0, buf);
+    if (type == 8 || type == 9) snprintf(buf, sizeof buf, "%s %s%d  velocity %d", on ? "NOTE ON " : "NOTE OFF", note[e.a % 12], e.a / 12 - 1, e.b);
+    else if (type == 0xB) snprintf(buf, sizeof buf, "CC %d = %d", e.a, e.b);
+    else if (type == 0xE) snprintf(buf, sizeof buf, "PITCH BEND %d", (int(e.b) << 7 | e.a) - 8192);
+    else if (type == 0xC) snprintf(buf, sizeof buf, "PROGRAM %d", e.a + 1);
+    else if (type == 0xD) snprintf(buf, sizeof buf, "AFTERTOUCH %d", e.a);
+    else snprintf(buf, sizeof buf, "%s", e.st == 0xFA ? "START" : e.st == 0xFB ? "CONTINUE" : e.st == 0xFC ? "STOP" : e.st == 0xF2 ? "POZYCJA" : "INNE");
+    gfx_text(r.x + 270, r.y + 4, 16, c, GFX_LEFT, 0, buf);
+    if (type < 0xF) { snprintf(buf, sizeof buf, "kanał %d", (e.st & 15) + 1); gfx_text(r.x + 560, r.y + 4, 16, e.used ? DIM : OFF, GFX_LEFT, 0, buf); }
+    if (!e.used) gfx_text(r.x + r.w - 8, r.y + 4, 16, OFF, GFX_RIGHT, 0, "pominięte");
+}
+
 constexpr Rect kPrev{0, 0, 60, 56}, kName{62, 0, 420, 56}, kNext{484, 0, 60, 56};
 Rect navR(int i)    { return {0, int16_t(64 + i * 80), 70, 74}; }
 Rect paramR(int i)  { return {int16_t(76 + i * 90), 326, 88, 60}; }
@@ -169,7 +199,7 @@ int build(Widget* w) {
     int n = 0;
     auto add = [&](Rect r, Draw d, int a) { w[n++] = {r, d, a}; };
     add(kPrev, dArrow, -1); add(kName, dName, 0); add(kNext, dArrow, 1); add({548, 0, 110, 56}, dTempo, 0); add({662, 0, 138, 56}, dCpu, 0);
-    for (int i = 0; i < 4; ++i) add(navR(i), dNav, i);
+    for (int i = 0; i < 5; ++i) add(navR(i), dNav, i);
     if (model.page == 0) {
         for (int i = 0; i < 4; ++i) add({int16_t(76 + (i % 2) * 180), int16_t(62 + (i / 2) * 74), 176, 72}, dOsc, i);
         for (int i = 0; i < 2; ++i) add({436, int16_t(62 + i * 74), 184, 72}, dFilter, i);
@@ -187,6 +217,9 @@ int build(Widget* w) {
     } else if (model.page == 1) {
         for (int i = 0; i < 6; ++i) add(bankR(i), dBank, i);
         for (int i = 0; i < kPerPage; ++i) add(rowR(i), dRow, i);
+    } else if (model.page == 4) {
+        add({76, 62, 724, 34}, dMidiHead, 0);
+        for (int i = 0; i < kLogRows; ++i) add({76, int16_t(98 + i * 24), 724, 24}, dMidiRow, i);
     } else add({76, 62, 724, 418}, dInfo, 0);
     return n;
 }
@@ -199,7 +232,7 @@ void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klaw
     Finger& f = fingers[k]; f = {true, 0, 0, x, y, 0.f}; keyDown[k] = -1;
     if (kPrev.in(x, y)) { selectProgram(model.program - 1); return; }
     if (kNext.in(x, y)) { selectProgram(model.program + 1); return; }
-    for (int i = 0; i < 4; ++i) if (navR(i).in(x, y)) {
+    for (int i = 0; i < 5; ++i) if (navR(i).in(x, y)) {
         if (i == 3) engine::push(Ev::Panic); else { model.page = i; if (i == 1) model.bankPage = model.program / kPerPage; }
         return;
     }

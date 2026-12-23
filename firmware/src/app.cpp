@@ -68,12 +68,22 @@ void selectProgram(int n) { if (model.count) wanted = (n + model.count) % model.
 void editParam(int i, float v) { engine::setParam(model.patch, i, v); engine::push(Ev::Param, uint8_t(i), v); }
 void editSwitch(int i, bool on) { engine::setSw(model.patch, i, on); engine::push(Ev::Switch, uint8_t(i), on ? 1.f : 0.f); }
 
+MidiLog midiLog[kMidiLog]; volatile uint32_t midiLogCount;
+extern "C" void app_midi_log(uint8_t from, uint8_t port, uint8_t st, uint8_t a, uint8_t b, bool used) {
+    if (st == 0xF8u || st == 0xFEu) return;
+    const uint32_t m = __get_PRIMASK(); __disable_irq();
+    const uint32_t i = midiLogCount; midiLogCount = i + 1;
+    midiLog[i % kMidiLog] = {HAL_GetTick(), from, port, st, a, b, used};
+    __set_PRIMASK(m);
+}
+uint32_t nowMs() { return HAL_GetTick(); }
+
 extern "C" void app_usb_status(bool vbus, uint8_t devices, uint8_t midi) { model.vbus = vbus; model.usbDevices = devices; model.usbMidi = midi; }
 
 extern "C" void app_midi(uint8_t from, uint8_t st, uint8_t a, uint8_t b) {
     if (st == 0xF2u || st >= 0xF8u) {         // zegar bierzemy z jednego zrodla, inne dopiero gdy ono zamilknie
         if (st == 0xFEu || st == 0xFFu) return;
-        if (from != clkFrom && HAL_GetTick() - clkLastMs < 500u) return;
+        if (from != clkFrom && from != MIDI_FROM_DIN && HAL_GetTick() - clkLastMs < 500u) return;   // DIN ma pierwszenstwo
         clkFrom = from;
         switch (st) {
         case 0xF8: clockTick(); clkAlive = true; engine::push(Ev::Clock, engine::Pulse); break;

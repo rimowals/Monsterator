@@ -1,5 +1,6 @@
 // ui.h - ekran 800x480: PLAY, BANK, INFO. Rysuje tylko to, co sie zmienilo.
 #pragma once
+#include <cstdint>
 #include "engine.h"
 #include "mon/patch.h"
 
@@ -20,6 +21,10 @@ namespace ui {
 void draw();                         // wolac w petli
 void touch();
 }
+constexpr uint32_t kMidiLog = 32;
+struct MidiLog { uint32_t ms; uint8_t from, port, st, a, b; bool used; };
+extern MidiLog midiLog[kMidiLog]; extern volatile uint32_t midiLogCount;
+uint32_t nowMs();
 // Dzialania dostarczane przez app.cpp
 void selectProgram(int n);
 const char* programName(int n);

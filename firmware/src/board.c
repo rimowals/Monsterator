@@ -61,15 +61,21 @@ uint32_t board_midi_errors(void) { return rx_errors; }
 static void rx_next(void) { (void)HAL_UART_Receive_IT(&huart7, &rx_byte, 1u); }
 void board_midi_start(void) { rx_next(); }
 
+static void din(uint8_t st, uint8_t a, uint8_t b)
+{
+    app_midi_log(MIDI_FROM_DIN, 1u, st, a, b, true);
+    app_midi(MIDI_FROM_DIN, st, a, b);
+}
+
 static void midi_byte(uint8_t b)
 {
-    if (b >= 0xF8u) { app_midi(MIDI_FROM_DIN, b, 0, 0); return; }   /* zegar moze wpasc w srodek komunikatu */
+    if (b >= 0xF8u) { din(b, 0, 0); return; }   /* zegar moze wpasc w srodek komunikatu */
     if (b >= 0x80u) { status = (b < 0xF0u || b == 0xF2u) ? b : 0u; have1 = false; return; }
     if (status == 0u) return;
-    if ((status & 0xE0u) == 0xC0u) { app_midi(MIDI_FROM_DIN, status, b, 0); return; }
+    if ((status & 0xE0u) == 0xC0u) { din(status, b, 0); return; }
     if (!have1) { data1 = b; have1 = true; return; }
     have1 = false;
-    app_midi(MIDI_FROM_DIN, status, data1, b);
+    din(status, data1, b);
     if (status == 0xF2u) status = 0u;
 }
 
