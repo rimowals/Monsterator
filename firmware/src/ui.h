@@ -9,7 +9,7 @@ struct Model {                       // stan petli glownej, pokazywany na ekrani
     float bpm = 120.f; bool extClock = false;
     bool audioOk = false, vbus = false; int usbDevices = 0, usbMidi = 0;
     uint32_t midiSeen = 0;           // rosnie z kazda nuta
-    engine::Stats stats{};
+    engine::Stats stats{}; float usbLoad = 0.f;
     int octave = 48;                 // najnizsza nuta klawiatury ekranowej
     int page = 0, bankPage = 0;
 };

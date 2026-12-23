@@ -57,6 +57,7 @@ void Voice::start(const Patch& p, int note, int vel, float fromPitch, bool glide
     } else { pitch_ = target_; slope_ = 0.f; }
     if (legato && on_) return;
     const bool fresh = !on_;
+    cut();
     on_ = true;
     for (int i = 0; i < 4; ++i) { osc_[i].setParams(p.osc[i]); osc_[i].noteOn(); }
     for (int i = 0; i < 2; ++i) {
@@ -118,6 +119,7 @@ void Voice::render(const Patch& p, float* outL, float* outR, int n, const Contro
         }
     }
 
+    last_[0] = last_[1] = 0.f;
     for (int part = 0; part < 2; ++part) {
         const int in = p.input[part], other = 1 - part;
         if (in == 2 || (!used[part] && !(in == 1 && used[other]))) continue;
@@ -139,6 +141,7 @@ void Voice::render(const Patch& p, float* outL, float* outR, int n, const Contro
         }
         const float g = kMaster * 0.5f * clamp(p.mix[part] + 0.06f * ab(ModDst::MixA, part), 0.f, 2.f);
         for (int i = 0; i < n; ++i) { outL[i] += g * fl[i]; outR[i] += g * fr[i]; }
+        last_[0] += g * fl[n - 1]; last_[1] += g * fr[n - 1];
     }
     if (!amp_[0].active() && !amp_[1].active()) kill();
 }
@@ -221,7 +224,13 @@ void Synth::playOff(int note) {
 void Synth::renderVoices(float* l, float* r, int n) {
     float fl[2];
     for (int i = 0; i < 2; ++i) fl[i] = freeLfo_[i].advance(p_.lfo[i].wave, lfoHz(p_.lfo[i], p_.sync, bpm_, 0.f), float(n) / sr_);
-    for (auto& v : v_) if (v.active()) v.render(p_, l, r, n, controllers, bpm_, fl);
+    for (auto& v : v_) {
+        v.takeCut(tail_[0], tail_[1]);
+        if (v.active()) v.render(p_, l, r, n, controllers, bpm_, fl);
+    }
+    if (std::fabs(tail_[0]) + std::fabs(tail_[1]) > 1e-6f) for (int i = 0; i < n; ++i) {
+        l[i] += tail_[0]; r[i] += tail_[1]; tail_[0] *= 0.98f; tail_[1] *= 0.98f;
+    } else tail_[0] = tail_[1] = 0.f;
 }
 
 void Synth::render(float* l, float* r, int frames) {

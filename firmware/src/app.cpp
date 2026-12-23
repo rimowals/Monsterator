@@ -143,6 +143,7 @@ extern "C" void app_poll(void) {
     if (now - last >= 200u) {
         last = now;
         model.stats = engine::stats();
+        model.usbLoad = usb_host_load();
         board_led(0, model.stats.voices > 0);                    // zielona: gra
         board_led(2, model.stats.peak > 0.93f);                  // czerwona: za malo procesora
     }

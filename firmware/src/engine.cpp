@@ -15,6 +15,7 @@ alignas(32) uint8_t tableMem[sizeof(WaveTables)];
 alignas(32) uint8_t fastMem[sizeof(FxFast)];
 DTCM float bufL[AUDIO_BLOCK];
 DTCM float bufR[AUDIO_BLOCK];
+float outL[AUDIO_BLOCK], outR[AUDIO_BLOCK];                 // poprzedni blok, czeka na ogranicznik
 Synth* syn;
 WaveTables* tables;
 
@@ -27,7 +28,7 @@ Patch staged;
 volatile bool stagedFull;
 bool held[128], sustained[128], pedal;
 float volume = 0.7f;
-volatile float vLoad, vPeak;
+volatile float vLoad, vPeak, vGain = 1.f;
 volatile int vVoices, vLimit = 16;
 float calm;
 engine::Bench result;
@@ -148,8 +149,8 @@ bool load(const Patch& p) {
 }
 
 Stats stats() {
-    Stats s{vLoad, vPeak, vVoices, vLimit, audio_underruns()};
-    vPeak = 0.f;
+    Stats s{vLoad, vPeak, vGain, vVoices, vLimit, audio_underruns()};
+    vPeak = 0.f; vGain = 1.f;
     return s;
 }
 const Bench& bench() { return result; }
@@ -189,30 +190,50 @@ void setSw(Patch& p, int i, bool on) { *swPtr(p, i) = on; }
 
 } // namespace engine
 
+// Ogranicznik z wyprzedzeniem jednego bloku (1.3 ms): wzmocnienie schodzi, zanim nadejdzie szczyt,
+// wiec nic nie jest obcinane ani znieksztalcane. Powrot w ok. 0.1 s.
+static void limiter(int16_t* lr) {
+    static float need = 1.f, gain = 1.f;
+    const float g = volume;
+    float peak = 0.f;
+    for (uint32_t i = 0; i < AUDIO_BLOCK; ++i) {
+        const float a = std::fabs(bufL[i] *= g), b = std::fabs(bufR[i] *= g);
+        if (a > peak) peak = a;
+        if (b > peak) peak = b;
+    }
+    const float needNew = peak > 0.97f ? 0.97f / peak : 1.f;
+    float end = gain + 0.013f * (1.f - gain);
+    if (need < end) end = need;
+    if (needNew < end) end = needNew;
+    const float step = (end - gain) / float(AUDIO_BLOCK);
+    float x = gain;
+    for (uint32_t i = 0; i < AUDIO_BLOCK; ++i) {
+        x += step;
+        lr[2u * i] = int16_t(outL[i] * x * 32700.f); lr[2u * i + 1u] = int16_t(outR[i] * x * 32700.f);
+        outL[i] = bufL[i]; outR[i] = bufR[i];
+    }
+    gain = end; need = needNew;
+    if (end < vGain) vGain = end;
+}
+
 extern "C" void audio_fill(int16_t* lr) {
     const uint32_t t0 = cycles();
     while (qr != qw) { const Msg m = q[qr % kQueue]; ++qr; handle(m); }
     syn->render(bufL, bufR, int(AUDIO_BLOCK));
-    const float g = volume;
-    for (uint32_t i = 0; i < AUDIO_BLOCK; ++i) {           // lagodny ogranicznik zamiast trzasku
-        const float in[2] = {bufL[i] * g, bufR[i] * g};
-        for (int c = 0; c < 2; ++c) {
-            float x = in[c] < -1.5f ? -1.5f : (in[c] > 1.5f ? 1.5f : in[c]);
-            x -= (4.f / 27.f) * x * x * x;
-            lr[2u * i + uint32_t(c)] = int16_t(x * 32600.f);
-        }
-    }
+    limiter(lr);
     const float budget = float(SystemCoreClock) / AUDIO_FS * float(AUDIO_BLOCK);
     const float load = float(cycles() - t0) / budget;
-    vLoad = vLoad + 0.05f * (load - vLoad);
+    vLoad = vLoad + 0.02f * (load - vLoad);
     if (load > vPeak) vPeak = load;
     vVoices = syn->activeVoices();
 
-    // Za malo czasu: mniej glosow. Po spokojnej sekundzie jeden wiecej.
-    if (load > 0.93f && vVoices > 1) { syn->setVoiceLimit(vVoices - 1); calm = 0.f; }
-    else if (vLoad < 0.75f && syn->voiceLimit() < Synth::kVoices) {
+    // Pojedynczy ciezki blok pokrywa zapas w buforze (3 bloki). Glosy ubywaja dopiero, gdy zapas naprawde maleje.
+    static float debt;
+    debt += load - 1.f; if (debt < 0.f) debt = 0.f;
+    if (debt > 1.2f && vVoices > 1) { syn->setVoiceLimit(vVoices - 1); calm = 0.f; debt = 0.6f; }
+    else if (vLoad < 0.8f && syn->voiceLimit() < Synth::kVoices) {
         calm += float(AUDIO_BLOCK) / AUDIO_FS;
-        if (calm > 1.f) { syn->setVoiceLimit(syn->voiceLimit() + 1); calm = 0.f; }
+        if (calm > 0.5f) { syn->setVoiceLimit(syn->voiceLimit() + 1); calm = 0.f; }
     }
     vLimit = syn->voiceLimit();
 }

@@ -19,7 +19,9 @@ public:
     void init(const WaveTables* wt, float sr, uint32_t seed);
     void start(const Patch& p, int note, int vel, float fromPitch, bool glide, bool legato);
     void release();
-    void kill() { on_ = false; note_ = -1; amp_[0].reset(); amp_[1].reset(); }
+    void kill() { cut(); on_ = false; note_ = -1; amp_[0].reset(); amp_[1].reset(); }
+    // Ostatnia wartosc ucietego glosu; silnik wygasza ja w ok. 3 ms zamiast skoku do zera.
+    void takeCut(float& l, float& r) { l += cut_[0]; r += cut_[1]; cut_[0] = cut_[1] = 0.f; }
     void render(const Patch& p, float* l, float* r, int n, const struct Controllers& c, float bpm, const float* freeLfo);
     int note() const { return note_; }
     bool gate() const { return gate_; }
@@ -30,6 +32,8 @@ public:
     uint32_t age = 0;
 
 private:
+    void cut() { for (int c = 0; c < 2; ++c) { cut_[c] += last_[c]; last_[c] = 0.f; } }
+    float last_[2] = {}, cut_[2] = {};
     UnisonOsc osc_[4];
     StereoFilter flt_[2];
     Envelope amp_[2], mod_[2];
@@ -82,6 +86,7 @@ private:
     Lfo freeLfo_[2];
     int stack_[16] = {}; int stackVel_[16] = {}; int stackN_ = 0;
     float sr_ = 48000.f, bpm_ = 120.f, lastPitch_ = -1.f;
+    float tail_[2] = {};
     uint32_t clock_ = 0;
     int limit_ = kVoices;
 };

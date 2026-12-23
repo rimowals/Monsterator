@@ -50,10 +50,10 @@ void dTempo(const Rect& r, int) {
 }
 void dCpu(const Rect& r, int) {
     gfx_rect(r.x, r.y, r.w, r.h, PANEL);
-    const int pct = int(model.stats.peak * 100.f + .5f); const uint16_t c = pct > 85 ? RED : pct > 65 ? YELLOW : GREEN;
+    const int pct = int(model.stats.load * 100.f + .5f); const uint16_t c = pct > 85 ? RED : pct > 65 ? YELLOW : GREEN;
     snprintf(buf, sizeof buf, "VOICES %d/%d", model.stats.voices, model.stats.limit < model.patch.polyphony ? model.stats.limit : model.patch.polyphony);
     gfx_text(r.x + 4, r.y + 4, 16, DIM, GFX_LEFT, 0, buf);
-    snprintf(buf, sizeof buf, "CPU %d%%", pct); gfx_text(r.x + 4, r.y + 22, 16, c, GFX_LEFT, 0, buf);
+    snprintf(buf, sizeof buf, "CPU %d%% (%d)", pct, int(model.stats.peak * 100.f + .5f)); gfx_text(r.x + 4, r.y + 22, 16, c, GFX_LEFT, 0, buf);
     gfx_rect(r.x + 4, r.y + 44, r.w - 8, 6, LINE); gfx_rect(r.x + 4, r.y + 44, (r.w - 8) * (pct > 100 ? 100 : pct) / 100, 6, c);
 }
 void dOsc(const Rect& r, int i) {
@@ -149,6 +149,8 @@ void dInfo(const Rect& r, int) {
     cyc("Filtr stereo", b.filter); cyc("Najcięższa nuta (32 głosy, 2 filtry)", b.heavyNote); cyc("Wszystkie efekty", b.fxAll); cyc("Budowa tablic fal, ms", b.tableMs);
     y += 8;
     gfx_text(r.x + 12, y, 24, AMBER, GFX_LEFT, 0, "STAN"); y += 34;
+    snprintf(buf, sizeof buf, "%d%%, szczyt %d%%, USB %d%%", int(model.stats.load * 100.f + .5f), int(model.stats.peak * 100.f + .5f), int(model.usbLoad * 100.f + .5f)); line("Procesor", buf);
+    snprintf(buf, sizeof buf, "%d%%", int((1.f - model.stats.limiter) * 100.f + .5f)); line("Ogranicznik ścisza o", buf);
     line("Kodek audio", model.audioOk ? "OK" : "NIE ODPOWIADA", model.audioOk ? GREEN : RED);
     snprintf(buf, sizeof buf, "%d", int(model.stats.underruns)); line("Zgubione próbki audio", buf, TEXT);
     snprintf(buf, sizeof buf, "%s, urządzeń %d, MIDI %d", model.vbus ? "zasilanie OK" : "brak zasilania", model.usbDevices, model.usbMidi); line("USB (CN18)", buf);

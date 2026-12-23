@@ -13,7 +13,7 @@ void init();                                   // tablice fal, pamiec, pomiar
 void push(Ev e, uint8_t a = 0, float v = 0);   // z petli glownej i z przerwan
 bool load(const mon::Patch& p);                // false: poprzednie brzmienie jeszcze nie przejete
 
-struct Stats { float load, peak; int voices, limit; uint32_t underruns; };
+struct Stats { float load, peak, limiter; int voices, limit; uint32_t underruns; };
 Stats stats();                                 // peak = najwyzsze od poprzedniego odczytu
 
 struct Bench { float osc1, osc2, osc8, filter, heavyNote, fxAll, tableMs; };   // cykle na probke stereo

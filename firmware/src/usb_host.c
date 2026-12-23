@@ -170,10 +170,36 @@ void usb_host_task(void)
     tuh_task();
 }
 
+/* An idle MIDI device answers every poll with NAK and, in slave mode, TinyUSB polls again at once from the
+ * interrupt: with two devices this storm took most of the CPU away from the synth. So the USB interrupt gets
+ * a budget per millisecond; when it is spent, the core's global interrupt mask waits for the next SysTick. */
+#define ISR_BUDGET  15000u                    /* cycles per 1 ms = 2.5 % */
+static volatile uint32_t isr_cycles, isr_last;
+static volatile bool     isr_paused;
+
 void OTG_HS_IRQHandler(void)
 {
+    const uint32_t t = DWT->CYCCNT;
     tuh_int_handler(BOARD_TUH_RHPORT, true);
+    isr_cycles += DWT->CYCCNT - t;
+    if (isr_cycles > ISR_BUDGET) {
+        isr_paused = true;
+        USB_OTG_HS->GAHBCFG &= ~USB_OTG_GAHBCFG_GINT;
+        __DSB();
+    }
 }
+
+void usb_host_tick(void)                      /* SysTick, 1 kHz */
+{
+    isr_last = isr_cycles;
+    isr_cycles = 0;
+    if (isr_paused) {
+        isr_paused = false;
+        USB_OTG_HS->GAHBCFG |= USB_OTG_GAHBCFG_GINT;
+    }
+}
+
+float usb_host_load(void) { return (float)isr_last * 1000.f / (float)SystemCoreClock; }
 
 uint32_t tusb_time_millis_api(void)
 {
