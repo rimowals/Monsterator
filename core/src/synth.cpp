@@ -86,12 +86,12 @@ void Voice::render(const Patch& p, float* outL, float* outR, int n, const Contro
         amp_[i].advance(dt); mod_[i].advance(dt);
         const LfoParams& l = p.lfo[i];
         const float raw = l.free ? freeLfo[i] : lfo_[i].advance(l.wave, lfoHz(l, p.sync, bpm, lfoRateMod_[i]), dt);
-        lfoOut_[i] = 0.5f * (raw * clamp(l.gain + lfoGainMod_[i], 0.f, 1.f) + l.offset);
+        lfoOut_[i] = 0.5f * clamp(l.gain + lfoGainMod_[i], 0.f, 1.f) * (raw + l.offset);   // gain skaluje tez offset (zmierzone)
     }
 
     // Zrodla: 1.0 * ilosc 1 = 12 poltonow albo 1 oktawa cutoffu (zmierzone).
     const float src[int(ModSrc::Count)] = {
-        0.f, vel_, c.modWheel, (pitch_ - 60.f) / 60.f,   // TODO(weryfikacja): skala KeyTrack i Step Velocity
+        0.f, vel_, c.modWheel, (pitch_ - 9.f) / 120.f,
         amp_[0].value(), amp_[1].value(), mod_[0].value(), mod_[1].value(), lfoOut_[0], lfoOut_[1], c.aftertouch, vel_};
     float m[int(ModDst::Count)] = {};
     for (const ModSlot& s : p.mod) m[int(s.dst)] += s.amount * src[int(s.src)];
@@ -99,7 +99,9 @@ void Voice::render(const Patch& p, float* outL, float* outR, int n, const Contro
     lfoRateMod_[0] = 0.1f * m[int(ModDst::Lfo1Rate)]; lfoGainMod_[0] = 0.1f * m[int(ModDst::Lfo1Gain)];
     lfoRateMod_[1] = 0.1f * m[int(ModDst::Lfo2Rate)]; lfoGainMod_[1] = 0.1f * m[int(ModDst::Lfo2Gain)];
 
-    // Oscylatory obu czesci, od razu z obwiednia glosnosci (obwiednia stoi przed filtrem).
+    distMod_ = 0.1f * m[int(ModDst::DistAmount)]; phaserMod_ = 0.1f * m[int(ModDst::PhaserFreq)];
+
+    // Oscylatory obu czesci. Obwiednia glosnosci stoi przed filtrem.
     float bl[2][32], br[2][32];
     bool used[2] = {false, false};
     for (int part = 0; part < 2; ++part) {
@@ -114,10 +116,6 @@ void Voice::render(const Patch& p, float* outL, float* outR, int n, const Contro
             osc_[k].render(bl[part], br[part], n);
             used[part] = true;
         }
-        const float e = amp_[part].value(), a1 = e * e, step = (a1 - ampPrev_[part]) / float(n);
-        float a = ampPrev_[part];
-        for (int i = 0; i < n; ++i) { a += step; bl[part][i] *= a; br[part][i] *= a; }
-        ampPrev_[part] = a1;
     }
 
     for (int part = 0; part < 2; ++part) {
@@ -128,6 +126,10 @@ void Voice::render(const Patch& p, float* outL, float* outR, int n, const Contro
             fl[i] = bl[part][i] + (in == 1 ? bl[other][i] : 0.f);
             fr[i] = br[part][i] + (in == 1 ? br[other][i] : 0.f);
         }
+        const float e = amp_[part].value(), a1 = e * e, step = (a1 - ampPrev_[part]) / float(n);
+        float a = ampPrev_[part];                        // obwiednia tej czesci, ktorej filtr dostaje dzwiek
+        for (int i = 0; i < n; ++i) { a += step; fl[i] *= a; fr[i] *= a; }
+        ampPrev_[part] = a1;
         if (p.filter[part].type != FilterType::Bypass) {
             FilterParams f = p.filter[part];
             f.cutoffHz = StereoFilter::cutoffHz(p.cutoff[part], p.ctlCutoff, p.keyTrack, pitch_, ab(ModDst::CutoffA, part));
@@ -135,14 +137,15 @@ void Voice::render(const Patch& p, float* outL, float* outR, int n, const Contro
             flt_[part].set(f);
             flt_[part].process(fl, fr, n);
         }
-        const float g = kMaster * p.mainVol * clamp(p.mix[part] + 0.1f * ab(ModDst::MixA, part), 0.f, 1.f);
+        const float g = kMaster * 0.5f * clamp(p.mix[part] + 0.06f * ab(ModDst::MixA, part), 0.f, 2.f);
         for (int i = 0; i < n; ++i) { outL[i] += g * fl[i]; outR[i] += g * fr[i]; }
     }
     if (!amp_[0].active() && !amp_[1].active()) kill();
 }
 
 // ---------------------------------------------------------------- silnik
-void Synth::init(const WaveTables* wt, float sr) {
+void Synth::init(const WaveTables* wt, FxFast* fast, FxSlow* slow, float sr) {
+    useFx_ = fast && slow; if (useFx_) fx_.init(fast, slow, sr);
     sr_ = sr; arp_.setSampleRate(sr); arp_.setTempo(bpm_);
     for (int i = 0; i < kVoices; ++i) v_[i].init(wt, sr, uint32_t(i) + 1u);
     freeLfo_[0].start(11); freeLfo_[1].start(23);
@@ -152,6 +155,25 @@ void Synth::setPatch(const Patch& p) {
     for (auto& v : v_) v.kill();
     p_ = p; stackN_ = 0; evCount_ = 0; lastPitch_ = -1.f;
     arp_.reset(); arp_.params() = p.arp;
+    if (useFx_) { fx_.set(p.fx); fx_.reset(); }
+}
+
+Voice* Synth::pickVictim() {                             // najpierw puszczone, potem najstarsze
+    Voice* best = nullptr;
+    for (auto& v : v_) if (v.active() && (!best || (best->gate() && !v.gate()) || (best->gate() == v.gate() && v.age < best->age))) best = &v;
+    return best;
+}
+
+int Synth::activeVoices() const { int n = 0; for (auto& v : v_) n += v.active(); return n; }
+
+void Synth::setVoiceLimit(int n) {
+    limit_ = n < 1 ? 1 : (n > kVoices ? kVoices : n);
+    for (int k = activeVoices(); k > limit_; --k) if (Voice* v = pickVictim()) v->kill();
+}
+
+void Synth::allNotesOff() {
+    for (auto& v : v_) v.kill();
+    stackN_ = 0; arp_.reset();
 }
 
 void Synth::noteOn(int note, int vel) {
@@ -175,10 +197,7 @@ void Synth::playOn(int note, int vel) {
     }
     Voice* best = nullptr; int busy = 0;
     for (auto& v : v_) { if (v.active()) ++busy; else if (!best) best = &v; }
-    if (busy >= p_.polyphony || !best) {                 // najpierw puszczone, potem najstarsze
-        best = nullptr;
-        for (auto& v : v_) if (v.active() && (!best || (best->gate() && !v.gate()) || (best->gate() == v.gate() && v.age < best->age))) best = &v;
-    }
+    if (busy >= (p_.polyphony < limit_ ? p_.polyphony : limit_) || !best) best = pickVictim();
     best->age = ++clock_;
     best->start(p_, note, vel, lastPitch_, p_.portaAlways, false);
     lastPitch_ = float(note);
@@ -217,6 +236,14 @@ void Synth::render(float* l, float* r, int frames) {
             ev_[e].on ? playOn(ev_[e].note, ev_[e].vel) : playOff(ev_[e].note);
         }
         if (at < n) renderVoices(l + pos + at, r + pos + at, n - at);
+        if (useFx_) {                                    // modulacje efektow bierze ostatnio zagrany glos
+            const Voice* last = nullptr;
+            for (auto& v : v_) if (v.active() && (!last || v.age > last->age)) last = &v;
+            if (last) fx_.modulate(last->distMod(), last->phaserMod());
+            fx_.process(l + pos, r + pos, n);
+        }
+        const float mv = 2.f * p_.mainVol;               // glowny suwak stoi za efektami
+        for (int i = 0; i < n; ++i) { l[pos + i] *= mv; r[pos + i] *= mv; }
         pos += n;
     }
 }

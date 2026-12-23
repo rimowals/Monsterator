@@ -28,9 +28,13 @@ void StereoFilter::set(const FilterParams& p) {
     fc = fc < 8.f ? 8.f : (fc > 0.45f * sr_ ? 0.45f * sr_ : fc);
     const float r = p.resonance < 0.f ? 0.f : (p.resonance > 1.f ? 1.f : p.resonance);
     const float g = std::tan(3.14159265f * fc / sr_);
-    a_ = 1.f / (1.f + g);
-    G_ = g * a_;
+    G_ = g / (1.f + g);
+    a_ = 1.f - G_;
     G4_ = G_ * G_ * G_ * G_;
+    // Zwykly filtr trapezowy ma przy polowie probkowania po zerze na stopien i gasi gore pasma za mocno.
+    // Odczep y + v zamiast y usuwa jedno z nich, a petla rezonansu zostaje bez zmian.
+    const float c = 1.f - (fc / sr_ - 0.22f) / 0.23f;
+    lift_ = p.type == FilterType::HighPass ? 0.f : (c > 1.f ? 1.f : (c < 0.f ? 0.f : c));
     k_ = 3.4f * r;
     norm_ = 1.f / (1.f + k_ * G4_);
     // Drive: wzmocnienie rosnie, a prog nasycenia spada (dopasowane do probek 0, 2.5, 5, 10).
@@ -45,16 +49,16 @@ void StereoFilter::set(const FilterParams& p) {
 
 void StereoFilter::run(float* __restrict x, int frames, float* z) {
     float s1 = z[0], s2 = z[1], s3 = z[2], s4 = z[3];
-    const float G = G_, a = a_, k = k_, norm = norm_, in = in_;
+    const float G = G_, a = a_, k = k_, norm = norm_, in = in_, c = lift_;
     const float m0 = mix_[0] * out_, m1 = mix_[1] * out_, m2 = mix_[2] * out_, m3 = mix_[3] * out_, m4 = mix_[4] * out_;
     for (int n = 0; n < frames; ++n) {
         const float S = a * (s4 + G * (s3 + G * (s2 + G * s1)));
         const float u = sat((x[n] * in - k * S) * norm);
-        float v = (u - s1) * G;  const float y1 = v + s1;  s1 = y1 + v;
-        v = (y1 - s2) * G;       const float y2 = v + s2;  s2 = y2 + v;
-        v = (y2 - s3) * G;       const float y3 = v + s3;  s3 = y3 + v;
-        v = (y3 - s4) * G;       const float y4 = v + s4;  s4 = y4 + v;
-        x[n] = m0 * u + m1 * y1 + m2 * y2 + m3 * y3 + m4 * y4;
+        const float v1 = (u - s1) * G,  y1 = v1 + s1;  s1 = y1 + v1;
+        const float v2 = (y1 - s2) * G, y2 = v2 + s2;  s2 = y2 + v2;
+        const float v3 = (y2 - s3) * G, y3 = v3 + s3;  s3 = y3 + v3;
+        const float v4 = (y3 - s4) * G, y4 = v4 + s4;  s4 = y4 + v4;
+        x[n] = m0 * u + m1 * (y1 + c * v1) + m2 * (y2 + c * v2) + m3 * (y3 + c * v3) + m4 * (y4 + c * v4);
     }
     z[0] = s1; z[1] = s2; z[2] = s3; z[3] = s4;
 }

@@ -1,0 +1,27 @@
+// engine.h - silnik na plytce: kolejka zdarzen, render w PendSV, pomiar obciazenia, pomiar cykli.
+#pragma once
+#include <cstdint>
+#include "mon/patch.h"
+
+namespace engine {
+
+enum class Ev : uint8_t { NoteOn, NoteOff, Bend, Mod, Touch, Sustain, Tempo, Param, Switch, Load, Panic };
+enum Param : uint8_t { Cutoff, Reso, Attack, Decay, Release, LfoGain, DelayWet, ReverbWet, ParamCount, Volume = 32 };
+enum Switch : uint8_t { SwArp, SwDist, SwPhaser, SwChorus, SwEq, SwDelay, SwReverb, SwComp, SwitchCount };
+
+void init();                                   // tablice fal, pamiec, pomiar
+void push(Ev e, uint8_t a = 0, float v = 0);   // z petli glownej i z przerwan
+bool load(const mon::Patch& p);                // false: poprzednie brzmienie jeszcze nie przejete
+
+struct Stats { float load, peak; int voices, limit; uint32_t underruns; };
+Stats stats();                                 // peak = najwyzsze od poprzedniego odczytu
+
+struct Bench { float osc1, osc2, osc8, filter, heavyNote, fxAll, tableMs; };   // cykle na probke stereo
+const Bench& bench();
+
+float param(const mon::Patch& p, int i);       // 0..1
+void  setParam(mon::Patch& p, int i, float v);
+bool  sw(const mon::Patch& p, int i);
+void  setSw(mon::Patch& p, int i, bool on);
+
+} // namespace engine

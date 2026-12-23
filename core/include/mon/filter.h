@@ -30,7 +30,7 @@ private:
 
     float sr_ = 48000.f;
     FilterType type_ = FilterType::LowPass;
-    float G_ = 0.f, G4_ = 0.f, a_ = 0.f, k_ = 0.f, norm_ = 1.f;
+    float G_ = 0.f, lift_ = 0.f, G4_ = 0.f, a_ = 0.f, k_ = 0.f, norm_ = 1.f;
     float in_ = 1.f, out_ = 1.f;
     float mix_[5] = {0.f, 0.f, 0.f, 0.f, 1.f};            // wagi odczepow: wejscie petli i 4 stopnie
     float z_[2][4] = {};

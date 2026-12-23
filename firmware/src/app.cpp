@@ -1,0 +1,150 @@
+// app.cpp - start, bank brzmien, MIDI, petla glowna.
+#include "app.h"
+#include "audio.h"
+#include "board.h"
+#include "engine.h"
+#include "main.h"
+#include "ui.h"
+extern "C" {
+#include "usb_host.h"
+}
+#include <cstring>
+
+using engine::Ev;
+
+namespace {
+// bank.bin (tools/make_bank.py), wgrywany osobno pod ten adres: 'MONB', liczba, parametry, 0, potem rekordy.
+struct Record { char name[36]; float raw[mon::kRawParams]; };
+struct BankHeader { char magic[4]; uint32_t count, params, reserved; };
+const auto* const kHeader = reinterpret_cast<const BankHeader*>(0x71000000u);
+const auto* const kRecords = reinterpret_cast<const Record*>(0x71000010u);
+
+volatile int wanted = -1;                    // program do wczytania (takze z przerwania MIDI)
+volatile uint8_t bankMsb, bankLsb;
+volatile uint32_t notes;
+struct Edit { volatile bool dirty; volatile float v; };
+Edit edits[engine::ParamCount];              // zmiany z MIDI do pokazania na ekranie
+volatile uint32_t clkCount, clkFirst, clkLastMs; volatile float clkBpm;
+
+void initPatch(mon::Patch& p) {              // gdy nie ma banku: supersaw przez filtr
+    p = mon::Patch{};
+    strcpy(p.name, "INIT Supersaw");
+    p.osc[0].voices = 8; p.osc[0].detune = 0.45f; p.osc[1].voices = 8; p.osc[1].detune = 0.4f; p.osc[1].level = 0.5f; p.tune[1].octave = 1;
+    p.osc[2].voices = p.osc[3].voices = 0;
+    p.cutoff[0] = 0.6f; p.reso[0] = 0.2f; p.keyTrack = 0.3f; p.amp[0].r = 0.35f;
+    p.filter[1].type = mon::FilterType::Bypass;
+    p.polyphony = 8;
+    p.fx.delay = p.fx.reverb = true; p.fx.dlBeatsL = 0.5f; p.fx.dlBeatsR = 0.75f;
+}
+
+void clockTick() {                           // MIDI Clock: srednia z 24 impulsow (cwiercnuta)
+    const uint32_t now = DWT->CYCCNT, ms = HAL_GetTick();
+    if (ms - clkLastMs > 500u) clkCount = 0;
+    clkLastMs = ms;
+    if (clkCount == 0) { clkFirst = now; clkCount = 1; return; }
+    if (++clkCount == 25) {
+        const float bpm = 60.f * float(SystemCoreClock) / float(now - clkFirst);
+        clkFirst = now; clkCount = 1;
+        if (bpm > 25.f && bpm < 310.f) { const float d = bpm - clkBpm; if (d > 0.05f || d < -0.05f) { clkBpm = bpm; engine::push(Ev::Tempo, 0, bpm); } }
+    }
+}
+
+void setFromMidi(int i, uint8_t v) {
+    const float x = float(v) / 127.f;
+    engine::push(Ev::Param, uint8_t(i), x);
+    edits[i].v = x; edits[i].dirty = true;
+}
+} // namespace
+
+const char* programName(int n) { static char s[37]; memcpy(s, kRecords[n].name, 36); s[36] = 0; return s; }
+void selectProgram(int n) { if (model.count) wanted = (n + model.count) % model.count; }
+void editParam(int i, float v) { engine::setParam(model.patch, i, v); engine::push(Ev::Param, uint8_t(i), v); }
+void editSwitch(int i, bool on) { engine::setSw(model.patch, i, on); engine::push(Ev::Switch, uint8_t(i), on ? 1.f : 0.f); }
+
+extern "C" void app_usb_status(bool vbus, uint8_t devices, uint8_t midi) { model.vbus = vbus; model.usbDevices = devices; model.usbMidi = midi; }
+
+extern "C" void app_midi(uint8_t from, uint8_t st, uint8_t a, uint8_t b) {
+    if (st >= 0xF8u) { if (st == 0xF8u) clockTick(); return; }
+    a &= 0x7Fu; b &= 0x7Fu;
+    if (from == MIDI_FROM_NANO1 || from == MIDI_FROM_NANO2) {           // fabryczna scena Korga
+        if ((st & 0xF0u) != 0xB0u) return;
+        const int k = int(a) - (from == MIDI_FROM_NANO2 ? 16 : 14);
+        if (k >= 0 && k < 8) { setFromMidi(k, b); return; }
+        const int prev = from == MIDI_FROM_NANO2 ? 43 : 47;
+        if (b && a == prev) selectProgram(model.program - 1);
+        if (b && a == prev + 1) selectProgram(model.program + 1);
+        return;
+    }
+    switch (st & 0xF0u) {
+    case 0x90: if (b) { notes = notes + 1; engine::push(Ev::NoteOn, a, float(b)); break; } [[fallthrough]];
+    case 0x80: engine::push(Ev::NoteOff, a); break;
+    case 0xE0: engine::push(Ev::Bend, 0, float((int(b) << 7 | a) - 8192) / 8192.f); break;
+    case 0xD0: engine::push(Ev::Touch, 0, float(a) / 127.f); break;
+    case 0xC0: selectProgram(((bankLsb ? bankLsb : bankMsb) & 3) * 128 + a); break;
+    case 0xB0:
+        switch (a) {
+        case 0:   bankMsb = b; break;
+        case 32:  bankLsb = b; break;
+        case 1:   engine::push(Ev::Mod, 0, float(b) / 127.f); break;
+        case 7:   engine::push(Ev::Param, engine::Volume, float(b) / 127.f); break;
+        case 64:  engine::push(Ev::Sustain, b >= 64u); break;
+        case 74:  setFromMidi(engine::Cutoff, b); break;
+        case 71:  setFromMidi(engine::Reso, b); break;
+        case 73:  setFromMidi(engine::Attack, b); break;
+        case 75:  setFromMidi(engine::Decay, b); break;
+        case 72:  setFromMidi(engine::Release, b); break;
+        case 76:  setFromMidi(engine::LfoGain, b); break;
+        case 94:  setFromMidi(engine::DelayWet, b); break;
+        case 91:  setFromMidi(engine::ReverbWet, b); break;
+        case 120: case 123: engine::push(Ev::Panic); break;
+        default: break;
+        }
+        break;
+    default: break;
+    }
+}
+
+extern "C" void app_init(void) {
+    board_init();                            // LED-y, MIDI, ekran (i PLL3 dla audio)
+    board_led(3, true);
+    engine::init();
+    model.audioOk = audio_init();
+    if (memcmp(kHeader->magic, "MONB", 4) == 0 && kHeader->params == uint32_t(mon::kRawParams) && kHeader->count <= 512u) model.count = int(kHeader->count);
+    if (model.count) mon::decodePatch(kRecords[0].raw, kRecords[0].name, model.patch); else initPatch(model.patch);
+    engine::load(model.patch);
+    audio_start();
+    usb_host_init();
+    board_midi_start();
+    board_led(3, false);
+}
+
+extern "C" void app_poll(void) {
+    usb_host_task();
+    ui::touch();
+
+    static bool button;
+    const bool b = board_button();
+    if (b && !button) selectProgram(model.program + 1);
+    button = b;
+
+    const int w = wanted;
+    if (w >= 0 && w < model.count) {
+        static mon::Patch p;
+        mon::decodePatch(kRecords[w].raw, kRecords[w].name, p);
+        if (engine::load(p)) { model.patch = p; model.program = w; if (wanted == w) wanted = -1; }
+    }
+    for (int i = 0; i < engine::ParamCount; ++i) if (edits[i].dirty) { edits[i].dirty = false; engine::setParam(model.patch, i, edits[i].v); }
+
+    static uint32_t last;
+    const uint32_t now = HAL_GetTick();
+    model.midiSeen = notes;
+    model.extClock = clkBpm > 0.f && now - clkLastMs < 1000u;
+    if (clkBpm > 0.f) model.bpm = clkBpm;
+    if (now - last >= 200u) {
+        last = now;
+        model.stats = engine::stats();
+        board_led(0, model.stats.voices > 0);                    // zielona: gra
+        board_led(2, model.stats.peak > 0.93f);                  // czerwona: za malo procesora
+    }
+    ui::draw();
+}

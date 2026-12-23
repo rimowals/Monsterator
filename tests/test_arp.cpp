@@ -103,7 +103,7 @@ int main() {
         CHECK(!r.ev.empty() && r.ev[0].vel == 40);
     });
     test("Zrodla velocity: Key, Hold, Step, Step+Key, Step+Hold", [] {
-        const int want[5] = {50, 100, 64, 25, 50};      // druga nuta: klawisz 50, pierwszy klawisz 100, krok 64
+        const int want[5] = {50, 50, 64, 25, 25};       // druga nuta: klawisz 50 (takze ostatni wcisniety), krok 64
         for (int s = 0; s < 5; ++s) {
             Arpeggiator a; a.setSampleRate(48000); a.setTempo(120);
             a.params().velSource = VelocitySource(s); a.params().pattern[1].velocity = 64;

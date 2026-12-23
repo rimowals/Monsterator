@@ -11,11 +11,11 @@ Własny syntezator VA (virtual analog) na **STM32H7S78-DK**, zasilony moją baz�
 
 | Folder | Zawartość |
 |---|---|
-| `core/` | przenośny C++17 (bez alokacji i OS): arpeggiator, potem silnik DSP |
+| `core/` | przenośny C++17 (bez alokacji i OS): arpeggiator, głos, filtr, efekty |
 | `tests/` | testy jednostkowe uruchamiane na PC |
-| `tools/` | narzędzia na PC: `fxbinfo.py` (odczyt i porównanie .fxp/.fxb), potem konwerter banku |
-| `host/` | symulator na Windows (audio + MIDI), w przygotowaniu |
-| `firmware/` | projekt STM32CubeIDE, w przygotowaniu |
+| `tools/` | narzędzia na PC: `fxbinfo.py` (odczyt i porównanie .fxp/.fxb), `make_bank.py` (bank dla płytki), pomiary na próbkach |
+| `host/` | `monrender`: render z linii poleceń do porównań |
+| `firmware/` | program na płytkę, opis i wgrywanie: `firmware/README.md` |
 | `docs/` | architektura, decyzje, projekt UI |
 | `bank/` | lokalnie: Twój .fxb i presety testowe (ignorowane przez Git) |
 
@@ -26,6 +26,7 @@ Linux, WSL lub MinGW:
 ```
 g++ -std=c++17 -O2 -Wall -Wextra -Icore/include core/src/*.cpp tests/test_arp.cpp -o test_arp && ./test_arp
 g++ -std=c++17 -O2 -Wall -Wextra -Icore/include core/src/*.cpp tests/test_dsp.cpp -o test_dsp && ./test_dsp
+g++ -std=c++17 -O2 -Wall -Wextra -Icore/include core/src/*.cpp tests/test_fx.cpp -o test_fx && ./test_fx
 ```
 
 Windows z CMake (Visual Studio lub MinGW):
@@ -44,8 +45,8 @@ ctest --test-dir build -C Release
 - [x] Mapa parametrów (`docs/PARAMETERS.md`); podgląd brzmienia: `bankdump.py ... --show NR`
 - [x] Skale fizyczne zmierzone na próbkach (`tools/render_reference.py`), porównanie: `tools/compare_reference.py`
 - [x] Oscylator unisono i filtr 12/24 dB w `core/`, render z linii poleceń: `host/monrender.cpp`
-- [ ] Pomiar na płytce: program gotowy w `firmware/bench/`, czeka na uruchomienie
 - [x] Pełny głos: obwiednie, LFO, modulacje, mono legato, portamento; bank gra: `tools/render_bank.py`
-- [ ] Efekty: distortion, phaser, chorus, EQ, delay, reverb, kompresor
-- [ ] Symulator na żywo w `host/` (audio + MIDI)
-- [ ] Firmware: I2S/WM8904, MIDI IN, ekran 800×480
+- [x] Efekty: distortion, phaser, chorus, EQ, delay, reverb, kompresor, dostrojone na 110 próbkach
+- [x] Firmware: WM8904, MIDI IN, USB host, ekran 800×480 z dotykiem; budowanie sprawdzone
+- [ ] Pierwsze uruchomienie na płytce i pomiar cykli (ekran INFO)
+- [ ] Edycja wszystkich parametrów i zapis własnych brzmień

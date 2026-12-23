@@ -3,6 +3,7 @@
 #include "mon/arp.h"
 #include "mon/env.h"
 #include "mon/filter.h"
+#include "mon/fx.h"
 #include "mon/osc.h"
 
 namespace mon {
@@ -37,6 +38,7 @@ struct Patch {
     int bendRange = 2;
     bool arpOn = false;
     ArpParams arp;
+    FxParams fx;
 };
 
 constexpr int kRawParams = 244;
@@ -46,5 +48,6 @@ void decodePatch(const float* raw, const char* name, Patch& out);
 // Dlugosc okresu w cwiercnutach dla parametrow rytmicznych (Sync wlaczony).
 float lfoBeats(float v);
 float arpBeats(float v);
+float delayBeats(float v);
 
 } // namespace mon

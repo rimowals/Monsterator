@@ -13,7 +13,7 @@ enum class ArpMode : uint8_t {
 // Kolejnosc jak w banku (numer = parametr 12 * 4). Hold i Step (1, 2) to nazwy jeszcze niepotwierdzone.
 enum class VelocitySource : uint8_t {
     Key,       // velocity granego klawisza
-    Hold,      // velocity pierwszego klawisza akordu, wspolna dla wszystkich nut
+    Hold,      // velocity ostatnio wcisnietego klawisza, wspolna dla wszystkich nut
     Step,      // velocity z kroku wzoru
     StepKey,   // krok * klawisz / 127   TODO(weryfikacja): sposob laczenia
     StepHold   // krok * hold / 127

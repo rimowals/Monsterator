@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""render_bank - brzmienia z banku zagrane silnikiem Monsterator (na razie bez efektow).
+"""render_bank - brzmienia z banku zagrane silnikiem Monsterator.
 
   python tools/render_bank.py --render sciezka/monrender 1 4 10      wybrane numery -> bank/render/
   python tools/render_bank.py --render sciezka/monrender --all       kontrola calego banku, bez zapisu

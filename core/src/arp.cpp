@@ -13,7 +13,7 @@ void Arpeggiator::noteOn(uint8_t note, uint8_t vel) {
     if (!down_[note]) { down_[note] = true; ++physDown_; }
     for (int i = 0; i < heldCount_; ++i)
         if (held_[i].note == note) { held_[i].vel = vel; dirty_ = true; return; }
-    if (heldCount_ == 0) holdVel_ = vel;          // pierwszy klawisz akordu
+    holdVel_ = vel;                               // ostatnio wcisniety klawisz (zmierzone)
     if (heldCount_ < kMaxHeld) held_[heldCount_++] = {note, vel};
     dirty_ = true;
 }

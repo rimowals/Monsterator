@@ -20,6 +20,7 @@ int main(int argc, char** argv) {
     std::ifstream in(argv[1]);
     auto wt = std::make_unique<mon::WaveTables>(); wt->build();
     auto syn = std::make_unique<mon::Synth>();
+    auto fx = std::make_unique<mon::FxMemory>();
     struct Ev { long at; int note, vel; };
     std::string line, file; double dur = 1, bpm = 120, total = 0, cpu = 0;
     std::vector<float> raw; std::vector<Ev> ev;
@@ -32,7 +33,7 @@ int main(int argc, char** argv) {
             if (raw.size() != size_t(mon::kRawParams)) { std::printf("zle dane: %s\n", file.c_str()); return 1; }
             std::stable_sort(ev.begin(), ev.end(), [](const Ev& a, const Ev& b) { return a.at < b.at; });
             mon::Patch p; mon::decodePatch(raw.data(), "", p);
-            syn->init(wt.get(), 48000.f); syn->setTempo(float(bpm)); syn->setPatch(p);
+            syn->init(wt.get(), fx.get(), 48000.f); syn->setTempo(float(bpm)); syn->setPatch(p);
             const long N = long(dur * 48000); std::vector<float> l(size_t(N), 0.f), r(size_t(N), 0.f);
             size_t e = 0;
             const auto t0 = std::chrono::steady_clock::now();

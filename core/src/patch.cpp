@@ -17,6 +17,7 @@ float rhythm(float whole, int i) {
 
 float arpBeats(float v) { return rhythm(4.f, pick(v, 18)); }                                 // 1/1 .. 1/64
 float lfoBeats(float v) { const int i = pick(v, 35); return i == 0 ? 48.f : rhythm(32.f, i - 1); }   // 8/1D .. 1/256T
+float delayBeats(float v) { return rhythm(2.f, 15 - pick(v, 15)); }                          // 1/64 .. 1/2
 
 void decodePatch(const float* p, const char* name, Patch& o) {
     o = Patch{};
@@ -95,6 +96,26 @@ void decodePatch(const float* p, const char* name, Patch& o) {
         a.pattern[i].transpose = int8_t(pick(p[165 + i], 48) - 24);
         a.pattern[i].velocity = uint8_t(pick(p[181 + i], 127));
     }
+
+    // Efekty: jednostki wedlug opisow samej wtyczki (bank/ref/params.csv).
+    FxParams& f = o.fx;
+    auto expo = [](float lo, float hi, float v) { return lo * std::pow(hi / lo, v); };
+    f.sync = o.sync;
+    f.chorus = on(p[218]); f.comp = on(p[219]); f.delay = on(p[220]); f.dist = on(p[221]);
+    f.eq = on(p[222]); f.phaser = on(p[223]); f.reverb = on(p[224]);
+    f.chDelayMs = 1.f + 39.f * p[14]; f.chDepth = p[15]; f.chWet = p[16]; f.chFeedback = p[17]; f.chDual = on(p[18]);
+    f.chRateHz = expo(0.0134f, 27.5f, p[19]); f.chWidth = p[20];
+    f.cpAttackMs = 0.1f + 299.9f * p[21]; f.cpReleaseMs = 1.f + 499.f * p[23]; f.cpThresholdDb = -30.f * p[24];
+    f.cpRatio = 1.f / (1.f - 0.99f * p[22]);
+    f.dlWet = p[25]; f.dlFeedback = p[26]; f.dlHighCutHz = expo(21120.f, 82.5f, p[27]); f.dlLowCutHz = expo(3.23f, 26483.f, p[28]);
+    f.dlPingPong = on(p[29]); f.dlSmear = p[30]; f.dlSpread = p[31]; f.dlBeatsL = delayBeats(p[32]); f.dlBeatsR = delayBeats(p[33]);
+    f.dlSecL = 0.031f * std::exp2(5.f * p[32]); f.dlSecR = 0.031f * std::exp2(5.f * p[33]); f.dlWidth = p[34];
+    f.distAmount = p[35]; f.distWet = p[36]; f.distType = uint8_t(pick(p[37], 4));
+    f.eqBassDb = 15.f * p[38]; f.eqBassHz = expo(13.75f, 880.f, p[39]); f.eqTrebleDb = 15.f * p[40]; f.eqTrebleHz = expo(440.f, 28160.f, p[41]);
+    f.eq2 = on(p[242]);
+    f.phCenter = p[129]; f.phWet = p[130]; f.phFeedback = p[131]; f.phGain = p[132]; f.phRate = p[133];
+    f.phOffset = 2.f * p[134] - 1.f; f.phSpread = p[135]; f.phWidth = p[136];
+    f.rvDamp = p[142]; f.rvWet = p[143]; f.rvPredelayMs = 200.f * p[144]; f.rvSize = p[145]; f.rvWidth = p[146];
 }
 
 } // namespace mon

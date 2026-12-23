@@ -1,0 +1,282 @@
+#include "ui.h"
+extern "C" {
+#include "board.h"
+#include "gfx.h"
+}
+#include <cstdio>
+#include <cstring>
+
+Model model;
+
+namespace {
+using engine::Ev;
+// Kolory projektu: Part A bursztyn, Part B blekit
+constexpr uint16_t BG = 0x0882, PANEL = 0x18E4, LINE = 0x3228, TEXT = 0xE75D, DIM = 0x94D3, OFF = 0x5AEB;
+constexpr uint16_t AMBER = 0xF529, CYAN = 0x4E1C, GREEN = 0x6E91, YELLOW = 0xF60B, RED = 0xFBCD, DARKA = 0x39A2, DARKG = 0x19A5;
+
+const char* const kParam[8] = {"CUTOFF", "RESO", "ATTACK", "DECAY", "RELEASE", "LFO1", "DELAY", "REVERB"};
+const char* const kSwitch[8] = {"ARP", "DIST", "PHAS", "CHOR", "EQ", "DLY", "REV", "COMP"};
+const char* const kPage[4] = {"PLAY", "BANK", "INFO", "PANIC"};
+const char* const kWave[8] = {"SINE", "SAW", "TRI", "PULSE", "HPULSE", "QPULSE", "TRISAW", "NOISE"};
+const char* const kMode[10] = {"Up", "Down", "Up/Down", "Up/Down2", "Down/Up", "Down/Up2", "Random", "Ordered", "Step", "Chord"};
+const char* const kFilter[4] = {"BYPASS", "LP", "BP", "HP"};
+
+struct Rect { int16_t x, y, w, h; bool in(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; } };
+using Draw = void (*)(const Rect&, int);
+struct Widget { Rect r; Draw d; int arg; };
+char buf[64];
+int keyDown[BOARD_TOUCH_MAX];                    // nuta pod palcem, -1 = brak
+
+void box(const Rect& r, uint16_t fill, uint16_t line) { gfx_rect(r.x, r.y, r.w, r.h, fill); gfx_frame(r.x, r.y, r.w, r.h, 1, line); }
+void label(const Rect& r, const char* t, int size, uint16_t c) { gfx_text(r.x + r.w / 2, r.y + (r.h - size) / 2, size, c, GFX_CENTER, 0, t); }
+
+void dNav(const Rect& r, int i) {
+    const bool on = model.page == i;
+    box(r, on ? 0x2987 : BG, on ? DIM : LINE); label(r, kPage[i], 16, i == 3 ? RED : on ? C_WHITE : DIM);
+}
+void dArrow(const Rect& r, int i) { box(r, PANEL, LINE); label(r, i < 0 ? "<" : ">", 32, TEXT); }
+void dName(const Rect& r, int) {
+    gfx_rect(r.x, r.y, r.w, r.h, PANEL);
+    if (model.count) snprintf(buf, sizeof buf, "%c %03d", 'A' + model.program / 128, model.program % 128 + 1); else strcpy(buf, "INIT");
+    gfx_text(r.x + 8, r.y + 4, 16, DIM, GFX_LEFT, 0, buf);
+    if (model.patch.mono) gfx_text(r.x + 72, r.y + 4, 16, AMBER, GFX_LEFT, 0, "MONO");
+    gfx_text(r.x + 8, r.y + 24, 24, C_WHITE, GFX_LEFT, 28, model.patch.name);
+}
+void dTempo(const Rect& r, int) {
+    box(r, PANEL, LINE);
+    snprintf(buf, sizeof buf, "%d.%d", int(model.bpm), int(model.bpm * 10.f) % 10);
+    gfx_text(r.x + 6, r.y + 6, 16, DIM, GFX_LEFT, 0, "BPM"); gfx_text(r.x + r.w - 6, r.y + 6, 16, model.extClock ? GREEN : DIM, GFX_RIGHT, 0, model.extClock ? "EXT" : "INT");
+    gfx_text(r.x + r.w / 2, r.y + 24, 24, TEXT, GFX_CENTER, 0, buf);
+}
+void dCpu(const Rect& r, int) {
+    gfx_rect(r.x, r.y, r.w, r.h, PANEL);
+    const int pct = int(model.stats.peak * 100.f + .5f); const uint16_t c = pct > 85 ? RED : pct > 65 ? YELLOW : GREEN;
+    snprintf(buf, sizeof buf, "VOICES %d/%d", model.stats.voices, model.stats.limit < model.patch.polyphony ? model.stats.limit : model.patch.polyphony);
+    gfx_text(r.x + 4, r.y + 4, 16, DIM, GFX_LEFT, 0, buf);
+    snprintf(buf, sizeof buf, "CPU %d%%", pct); gfx_text(r.x + 4, r.y + 22, 16, c, GFX_LEFT, 0, buf);
+    gfx_rect(r.x + 4, r.y + 44, r.w - 8, 6, LINE); gfx_rect(r.x + 4, r.y + 44, (r.w - 8) * (pct > 100 ? 100 : pct) / 100, 6, c);
+}
+void dOsc(const Rect& r, int i) {
+    const mon::OscParams& o = model.patch.osc[i]; const mon::OscTune& t = model.patch.tune[i];
+    const bool on = o.voices > 0; const uint16_t c = i < 2 ? AMBER : CYAN;
+    static const char* const n[4] = {"OSC A1", "OSC A2", "OSC B1", "OSC B2"};
+    box(r, on ? PANEL : BG, on ? c : LINE);
+    gfx_text(r.x + 8, r.y + 6, 16, on ? c : OFF, GFX_LEFT, 0, n[i]);
+    if (!on) { gfx_text(r.x + 8, r.y + 30, 24, OFF, GFX_LEFT, 0, "OFF"); return; }
+    snprintf(buf, sizeof buf, "%s x%d", kWave[int(o.wave)], o.voices); gfx_text(r.x + 8, r.y + 28, 24, TEXT, GFX_LEFT, 0, buf);
+    snprintf(buf, sizeof buf, "oct %+d  st %+d", t.octave, t.note); gfx_text(r.x + 8, r.y + 53, 16, DIM, GFX_LEFT, 0, buf);
+}
+void dFilter(const Rect& r, int i) {
+    const mon::FilterParams& f = model.patch.filter[i]; const bool on = f.type != mon::FilterType::Bypass; const uint16_t c = i ? CYAN : AMBER;
+    box(r, on ? PANEL : BG, on ? c : LINE);
+    gfx_text(r.x + 8, r.y + 6, 16, on ? c : OFF, GFX_LEFT, 0, i ? "FILTER B" : "FILTER A");
+    if (on) snprintf(buf, sizeof buf, "%s %d", kFilter[int(f.type)], f.slope24 ? 24 : 12); else strcpy(buf, "BYPASS");
+    gfx_text(r.x + 8, r.y + 28, 24, on ? TEXT : OFF, GFX_LEFT, 0, buf);
+    if (!on) return;
+    const int hz = int(mon::StereoFilter::cutoffHz(model.patch.cutoff[i], model.patch.ctlCutoff, model.patch.keyTrack, 60.f, 0.f));
+    if (hz >= 1000) snprintf(buf, sizeof buf, "C4: %d.%d kHz", hz / 1000 > 22 ? 22 : hz / 1000, hz / 100 % 10); else snprintf(buf, sizeof buf, "C4: %d Hz", hz);
+    gfx_text(r.x + 8, r.y + 53, 16, DIM, GFX_LEFT, 0, buf);
+}
+void dArp(const Rect& r, int) {
+    const bool on = model.patch.arpOn; const mon::ArpParams& a = model.patch.arp;
+    box(r, on ? DARKA : BG, on ? AMBER : LINE);
+    gfx_text(r.x + 8, r.y + 4, 16, on ? AMBER : OFF, GFX_LEFT, 0, "ARPEGGIATOR");
+    gfx_text(r.x + 8, r.y + 22, 24, on ? TEXT : OFF, GFX_LEFT, 0, kMode[int(a.mode)]);
+    snprintf(buf, sizeof buf, "oct %d  wrap %d  gate %d%%", a.octaves, a.wrap, int(a.gate * 100.f)); gfx_text(r.x + 8, r.y + 49, 16, DIM, GFX_LEFT, 0, buf);
+    if (a.mode != mon::ArpMode::Step && a.mode != mon::ArpMode::Chord) return;
+    for (int s = 0; s < 16; ++s) {                // podglad wzoru: wysokosc = velocity, blekit = hold
+        const int h = a.pattern[s].velocity * 54 / 127, x = r.x + r.w - 16 * 14 - 8 + s * 14;
+        gfx_rect(x, r.y + 62 - h, 11, h, a.pattern[s].hold ? CYAN : AMBER);
+        gfx_rect(x, r.y + 64, 11, 2, LINE);
+    }
+}
+void dSwitch(const Rect& r, int i) {
+    const bool on = engine::sw(model.patch, i);
+    box(r, on ? DARKG : BG, on ? GREEN : LINE); label(r, kSwitch[i], 16, on ? GREEN : DIM);
+}
+void dParam(const Rect& r, int i) {
+    const int v = int(engine::param(model.patch, i) * 1000.f + .5f);
+    box(r, PANEL, LINE);
+    gfx_text(r.x + r.w / 2, r.y + 5, 16, DIM, GFX_CENTER, 0, kParam[i]);
+    snprintf(buf, sizeof buf, "%d.%02d", v / 100, v % 100); gfx_text(r.x + r.w / 2, r.y + 22, 24, TEXT, GFX_CENTER, 0, buf);
+    gfx_rect(r.x + 6, r.y + r.h - 10, r.w - 12, 5, LINE); gfx_rect(r.x + 6, r.y + r.h - 10, (r.w - 12) * v / 1000, 5, i < 2 ? AMBER : TEXT);
+}
+void dOctave(const Rect& r, int i) { box(r, PANEL, LINE); label(r, i < 0 ? "OCT-" : "OCT+", 16, TEXT); }
+
+constexpr int kKeysX = 76, kKeysY = 392, kKeyW = 48, kKeysH = 88, kWhite = 14;
+const int8_t kWhiteNote[7] = {0, 2, 4, 5, 7, 9, 11}, kBlackNote[7] = {1, 3, -1, 6, 8, 10, -1};
+bool pressed(int n) { for (int k : keyDown) if (k == n) return true; return false; }
+void dKeys(const Rect& r, int) {
+    for (int i = 0; i < kWhite; ++i) {
+        const int n = model.octave + 12 * (i / 7) + kWhiteNote[i % 7];
+        gfx_rect(r.x + i * kKeyW, r.y, kKeyW - 2, r.h, pressed(n) ? AMBER : 0xDEFB);
+        if (i % 7 == 0) { snprintf(buf, sizeof buf, "C%d", n / 12 - 1); gfx_text(r.x + i * kKeyW + kKeyW / 2, r.y + r.h - 20, 16, 0x4208, GFX_CENTER, 0, buf); }
+    }
+    for (int i = 0; i < kWhite; ++i) if (kBlackNote[i % 7] >= 0) {
+        const int n = model.octave + 12 * (i / 7) + kBlackNote[i % 7];
+        gfx_rect(r.x + (i + 1) * kKeyW - 16, r.y, 30, 52, pressed(n) ? AMBER : 0x1082);
+    }
+}
+int keyAt(int x, int y) {
+    x -= kKeysX; y -= kKeysY;
+    if (x < 0 || y < 0 || x >= kWhite * kKeyW) return -1;
+    if (y < 52) { const int i = (x + 16) / kKeyW - 1, o = (x + 16) % kKeyW; if (i >= 0 && i < kWhite && o < 30 && kBlackNote[i % 7] >= 0) return model.octave + 12 * (i / 7) + kBlackNote[i % 7]; }
+    const int i = x / kKeyW; return model.octave + 12 * (i / 7) + kWhiteNote[i % 7];
+}
+
+constexpr int kRows = 10, kPerPage = 2 * kRows;
+void dRow(const Rect& r, int i) {
+    const int n = model.bankPage * kPerPage + i;
+    if (n >= model.count) { gfx_rect(r.x, r.y, r.w, r.h, BG); return; }
+    const bool on = n == model.program;
+    box(r, on ? DARKA : PANEL, on ? AMBER : LINE);
+    snprintf(buf, sizeof buf, "%c%03d", 'A' + n / 128, n % 128 + 1); gfx_text(r.x + 8, r.y + (r.h - 16) / 2, 16, DIM, GFX_LEFT, 0, buf);
+    gfx_text(r.x + 50, r.y + (r.h - 16) / 2, 16, on ? C_WHITE : TEXT, GFX_LEFT, 36, programName(n));
+}
+void dBank(const Rect& r, int i) {
+    static const char* const t[6] = {"A", "B", "C", "D", "PREV", "NEXT"};
+    const bool on = i < 4 && model.bankPage * kPerPage / 128 == i;
+    box(r, on ? DARKA : PANEL, on ? AMBER : LINE); label(r, t[i], 24, on ? AMBER : TEXT);
+}
+void dInfo(const Rect& r, int) {
+    gfx_rect(r.x, r.y, r.w, r.h, BG);
+    const engine::Bench& b = engine::bench();
+    int y = r.y + 4;
+    auto line = [&](const char* k, const char* v, uint16_t c = TEXT) { gfx_text(r.x + 12, y, 16, DIM, GFX_LEFT, 0, k); gfx_text(r.x + 420, y, 16, c, GFX_LEFT, 0, v); y += 24; };
+    auto cyc = [&](const char* k, float v) { snprintf(buf, sizeof buf, "%d.%d", int(v), int(v * 10.f) % 10); line(k, buf); };
+    gfx_text(r.x + 12, y, 24, AMBER, GFX_LEFT, 0, "POMIAR (cykle na próbkę, budżet 12288)"); y += 34;
+    cyc("Oscylator, 1 głos", b.osc1); cyc("Oscylator, 2 głosy", b.osc2); cyc("Oscylator, 8 głosów", b.osc8);
+    cyc("Filtr stereo", b.filter); cyc("Najcięższa nuta (32 głosy, 2 filtry)", b.heavyNote); cyc("Wszystkie efekty", b.fxAll); cyc("Budowa tablic fal, ms", b.tableMs);
+    y += 8;
+    gfx_text(r.x + 12, y, 24, AMBER, GFX_LEFT, 0, "STAN"); y += 34;
+    line("Kodek audio", model.audioOk ? "OK" : "NIE ODPOWIADA", model.audioOk ? GREEN : RED);
+    snprintf(buf, sizeof buf, "%d", int(model.stats.underruns)); line("Zgubione próbki audio", buf, TEXT);
+    snprintf(buf, sizeof buf, "%s, urządzeń %d, MIDI %d", model.vbus ? "zasilanie OK" : "brak zasilania", model.usbDevices, model.usbMidi); line("USB (CN18)", buf);
+    snprintf(buf, sizeof buf, "%d brzmień", model.count); line("Bank", model.count ? buf : "brak, wgraj bank.bin", model.count ? GREEN : RED);
+    snprintf(buf, sizeof buf, "%u", unsigned(model.midiSeen)); line("Odebrane nuty MIDI", buf);
+}
+
+constexpr Rect kPrev{0, 0, 60, 56}, kName{62, 0, 420, 56}, kNext{484, 0, 60, 56};
+Rect navR(int i)    { return {0, int16_t(64 + i * 80), 70, 74}; }
+Rect paramR(int i)  { return {int16_t(76 + i * 90), 326, 88, 60}; }
+Rect switchR(int i) { return {int16_t(76 + i * 90), 284, 88, 38}; }
+Rect rowR(int i)    { return {int16_t(76 + (i / kRows) * 364), int16_t(110 + (i % kRows) * 37), 358, 35}; }
+Rect bankR(int i)   { return {int16_t(76 + i * 121), 62, 118, 44}; }
+
+int build(Widget* w) {
+    int n = 0;
+    auto add = [&](Rect r, Draw d, int a) { w[n++] = {r, d, a}; };
+    add(kPrev, dArrow, -1); add(kName, dName, 0); add(kNext, dArrow, 1); add({548, 0, 110, 56}, dTempo, 0); add({662, 0, 138, 56}, dCpu, 0);
+    for (int i = 0; i < 4; ++i) add(navR(i), dNav, i);
+    if (model.page == 0) {
+        for (int i = 0; i < 4; ++i) add({int16_t(76 + (i % 2) * 180), int16_t(62 + (i / 2) * 74), 176, 72}, dOsc, i);
+        for (int i = 0; i < 2; ++i) add({436, int16_t(62 + i * 74), 184, 72}, dFilter, i);
+        add({624, 62, 176, 146}, [](const Rect& r, int) {
+            box(r, PANEL, LINE); gfx_text(r.x + 8, r.y + 6, 16, DIM, GFX_LEFT, 0, "WEJŚCIA");
+            gfx_text(r.x + 8, r.y + 32, 16, model.usbMidi ? GREEN : OFF, GFX_LEFT, 0, model.usbMidi ? "USB MIDI: tak" : "USB MIDI: brak");
+            snprintf(buf, sizeof buf, "nuty: %u", unsigned(model.midiSeen)); gfx_text(r.x + 8, r.y + 56, 16, model.midiSeen ? GREEN : OFF, GFX_LEFT, 0, buf);
+            gfx_text(r.x + 8, r.y + 80, 16, model.audioOk ? GREEN : RED, GFX_LEFT, 0, model.audioOk ? "Audio: OK" : "Audio: BŁĄD");
+            if (!model.count) gfx_text(r.x + 8, r.y + 104, 16, RED, GFX_LEFT, 0, "Brak banku");
+        }, 0);
+        add({76, 210, 724, 70}, dArp, 0);
+        for (int i = 0; i < 8; ++i) { add(switchR(i), dSwitch, i); add(paramR(i), dParam, i); }
+        add({kKeysX, kKeysY, kWhite * kKeyW, kKeysH}, dKeys, 0);
+        add({752, kKeysY, 48, 42}, dOctave, 1); add({752, kKeysY + 46, 48, 42}, dOctave, -1);
+    } else if (model.page == 1) {
+        for (int i = 0; i < 6; ++i) add(bankR(i), dBank, i);
+        for (int i = 0; i < kPerPage; ++i) add(rowR(i), dRow, i);
+    } else add({76, 62, 724, 418}, dInfo, 0);
+    return n;
+}
+constexpr int kMaxW = 48;
+uint32_t seen[2][kMaxW]; int seenPage[2] = {-1, -1}; const uint16_t* fbs[2];
+
+struct Finger { bool on; int zone, arg; int x0, y0; float v0; } fingers[BOARD_TOUCH_MAX];
+
+void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klawisz
+    Finger& f = fingers[k]; f = {true, 0, 0, x, y, 0.f}; keyDown[k] = -1;
+    if (kPrev.in(x, y)) { selectProgram(model.program - 1); return; }
+    if (kNext.in(x, y)) { selectProgram(model.program + 1); return; }
+    for (int i = 0; i < 4; ++i) if (navR(i).in(x, y)) {
+        if (i == 3) engine::push(Ev::Panic); else { model.page = i; if (i == 1) model.bankPage = model.program / kPerPage; }
+        return;
+    }
+    if (model.page == 0) {
+        for (int i = 0; i < 8; ++i) {
+            if (switchR(i).in(x, y)) { editSwitch(i, !engine::sw(model.patch, i)); return; }
+            if (paramR(i).in(x, y)) { f.zone = 1; f.arg = i; f.v0 = engine::param(model.patch, i); return; }
+        }
+        if (x >= 752 && y >= kKeysY) { const int o = model.octave + (y < kKeysY + 44 ? 12 : -12); if (o >= 12 && o <= 96) model.octave = o; return; }
+        const int n = keyAt(x, y);
+        if (n >= 0) { f.zone = 2; keyDown[k] = n; engine::push(Ev::NoteOn, uint8_t(n), 100.f); }
+    } else if (model.page == 1) {
+        for (int i = 0; i < 6; ++i) if (bankR(i).in(x, y)) {
+            const int last = model.count ? (model.count - 1) / kPerPage : 0;
+            int p = i < 4 ? (i * 128 + kPerPage - 1) / kPerPage : model.bankPage + (i == 4 ? -1 : 1);
+            model.bankPage = p < 0 ? 0 : p > last ? last : p; return;
+        }
+        for (int i = 0; i < kPerPage; ++i) if (rowR(i).in(x, y) && model.bankPage * kPerPage + i < model.count) { selectProgram(model.bankPage * kPerPage + i); return; }
+    }
+}
+void move(int k, int x, int y) {
+    Finger& f = fingers[k];
+    if (f.zone == 1) {                            // przeciaganie w gore albo w prawo; 250 pikseli = caly zakres
+        float v = f.v0 + float((f.y0 - y) + (x - f.x0)) / 250.f;
+        editParam(f.arg, v < 0.f ? 0.f : v > 1.f ? 1.f : v);
+    } else if (f.zone == 2) {
+        const int n = keyAt(x, y);
+        if (n != keyDown[k]) {
+            if (keyDown[k] >= 0) engine::push(Ev::NoteOff, uint8_t(keyDown[k]));
+            keyDown[k] = n;
+            if (n >= 0) engine::push(Ev::NoteOn, uint8_t(n), 100.f);
+        }
+    }
+}
+void up(int k) {
+    if (keyDown[k] >= 0) engine::push(Ev::NoteOff, uint8_t(keyDown[k]));
+    keyDown[k] = -1; fingers[k].on = false;
+}
+} // namespace
+
+namespace ui {
+
+void touch() {
+    static bool first = true;
+    if (first) { for (int& k : keyDown) k = -1; first = false; }
+    board_touch_t t[BOARD_TOUCH_MAX];
+    const int n = board_touch(t);
+    if (n < 0) return;
+    bool here[BOARD_TOUCH_MAX] = {};
+    for (int i = 0; i < n; ++i) {
+        const int k = t[i].id; if (k < 0 || k >= int(BOARD_TOUCH_MAX)) continue;
+        here[k] = true;
+        if (!fingers[k].on) down(k, t[i].x, t[i].y); else move(k, t[i].x, t[i].y);
+    }
+    for (int k = 0; k < int(BOARD_TOUCH_MAX); ++k) if (fingers[k].on && !here[k]) up(k);
+}
+
+void draw() {
+    uint16_t* fb = board_fb();
+    if (!fb) return;
+    int s = fbs[0] == fb ? 0 : fbs[1] == fb ? 1 : !fbs[0] ? 0 : 1;
+    if (fbs[s] != fb) { fbs[s] = fb; seenPage[s] = -1; }
+    bool any = false;
+    if (seenPage[s] != model.page) {
+        gfx_begin(fb, 0, 0, 800, 480); gfx_rect(0, 0, 800, 480, BG);
+        for (uint32_t& h : seen[s]) h = 0;
+        seenPage[s] = model.page; any = true;
+    }
+    static Widget w[kMaxW];
+    const int n = build(w);
+    for (int i = 0; i < n && i < kMaxW; ++i) {
+        const Rect& r = w[i].r;
+        gfx_begin(nullptr, r.x, r.y, r.w, r.h); w[i].d(r, w[i].arg);
+        const uint32_t h = gfx_hash() | 1u;
+        if (h == seen[s][i]) continue;
+        gfx_begin(fb, r.x, r.y, r.w, r.h); w[i].d(r, w[i].arg);
+        seen[s][i] = h; any = true;
+    }
+    if (any) board_fb_flush();
+}
+
+} // namespace ui

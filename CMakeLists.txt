@@ -8,7 +8,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 add_library(mon_core STATIC core/src/arp.cpp core/src/osc.cpp core/src/filter.cpp
-            core/src/patch.cpp core/src/synth.cpp)
+            core/src/patch.cpp core/src/synth.cpp core/src/fx.cpp)
 target_include_directories(mon_core PUBLIC core/include)
 if(MSVC)
   add_compile_definitions(_USE_MATH_DEFINES)
@@ -18,7 +18,7 @@ else()
 endif()
 
 enable_testing()
-foreach(t arp dsp)
+foreach(t arp dsp fx)
   add_executable(test_${t} tests/test_${t}.cpp)
   target_link_libraries(test_${t} PRIVATE mon_core)
   add_test(NAME ${t} COMMAND test_${t})

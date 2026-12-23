@@ -1,4 +1,4 @@
-// Monsterator - silnik: do 16 glosow, modulacje, arpeggiator. Bez efektow.
+// Monsterator - silnik: do 16 glosow, modulacje, arpeggiator, efekty
 #pragma once
 #include "mon/patch.h"
 
@@ -25,6 +25,8 @@ public:
     bool gate() const { return gate_; }
     bool active() const { return on_; }
     float pitch() const { return pitch_; }
+    float distMod() const { return distMod_; }
+    float phaserMod() const { return phaserMod_; }
     uint32_t age = 0;
 
 private:
@@ -33,7 +35,7 @@ private:
     Envelope amp_[2], mod_[2];
     Lfo lfo_[2];
     float lfoOut_[2] = {}, lfoRateMod_[2] = {}, lfoGainMod_[2] = {};
-    float ampPrev_[2] = {};
+    float ampPrev_[2] = {}, distMod_ = 0.f, phaserMod_ = 0.f;
     float sr_ = 48000.f, pitch_ = 60.f, target_ = 60.f, slope_ = 0.f, vel_ = 0.f;
     int note_ = -1;
     uint32_t seed_ = 1;
@@ -47,12 +49,19 @@ public:
     static constexpr int kVoices = 16;
     static constexpr int kBlock = 32;
 
-    void init(const WaveTables* wt, float sampleRate);
+    void init(const WaveTables* wt, FxFast* fast, FxSlow* slow, float sampleRate);
+    void init(const WaveTables* wt, FxMemory* m, float sampleRate) { init(wt, m ? &m->fast : nullptr, m ? &m->slow : nullptr, sampleRate); }
     void setPatch(const Patch& p);
-    void setTempo(float bpm) { bpm_ = bpm; arp_.setTempo(bpm); }
+    void setTempo(float bpm) { bpm_ = bpm; arp_.setTempo(bpm); fx_.setTempo(bpm); }
     void noteOn(int note, int vel);
     void noteOff(int note);
     void render(float* l, float* r, int frames);         // nadpisuje bufory
+    void allNotesOff();
+    int  activeVoices() const;
+    void setVoiceLimit(int n);                           // przy przeciazeniu procesora: nadmiarowe glosy znikaja
+    int  voiceLimit() const { return limit_; }
+    Patch& live() { return p_; }                         // zmiany podczas grania (ten sam watek co render)
+    void applyLive() { fx_.set(p_.fx); arp_.params() = p_.arp; }
     Controllers controllers;
 
 private:
@@ -66,11 +75,15 @@ private:
     Ev ev_[64]; int evCount_ = 0;
     Patch p_;
     Arpeggiator arp_;
+    Effects fx_;
+    bool useFx_ = false;
+    Voice* pickVictim();
     Voice v_[kVoices];
     Lfo freeLfo_[2];
     int stack_[16] = {}; int stackVel_[16] = {}; int stackN_ = 0;
     float sr_ = 48000.f, bpm_ = 120.f, lastPitch_ = -1.f;
     uint32_t clock_ = 0;
+    int limit_ = kVoices;
 };
 
 } // namespace mon

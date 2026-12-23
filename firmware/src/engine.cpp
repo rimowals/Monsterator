@@ -1,0 +1,218 @@
+#include "engine.h"
+#include "audio.h"
+#include "board.h"
+#include "main.h"
+#include "mon/synth.h"
+#include <cmath>
+#include <new>
+
+using namespace mon;
+
+namespace {
+#define DTCM __attribute__((section(".dtcm")))
+alignas(8) DTCM uint8_t synthMem[sizeof(Synth)];           // stan glosow w najszybszej pamieci
+alignas(32) uint8_t tableMem[sizeof(WaveTables)];
+alignas(32) uint8_t fastMem[sizeof(FxFast)];
+DTCM float bufL[AUDIO_BLOCK];
+DTCM float bufR[AUDIO_BLOCK];
+Synth* syn;
+WaveTables* tables;
+
+struct Msg { engine::Ev e; uint8_t a; float v; };
+constexpr uint32_t kQueue = 256;
+Msg q[kQueue];
+volatile uint32_t qw, qr;
+
+Patch staged;
+volatile bool stagedFull;
+bool held[128], sustained[128], pedal;
+float volume = 0.7f;
+volatile float vLoad, vPeak;
+volatile int vVoices, vLimit = 16;
+float calm;
+engine::Bench result;
+
+inline uint32_t cycles() { return DWT->CYCCNT; }
+
+void noteOff(int n) {
+    if (pedal) { sustained[n] = true; return; }
+    held[n] = false; syn->noteOff(n);
+}
+
+void handle(const Msg& m) {
+    using engine::Ev;
+    switch (m.e) {
+    case Ev::NoteOn:
+        if (held[m.a]) syn->noteOff(m.a);
+        held[m.a] = true; sustained[m.a] = false;
+        syn->noteOn(m.a, int(m.v));
+        break;
+    case Ev::NoteOff: if (held[m.a]) noteOff(m.a); break;
+    case Ev::Bend:    syn->controllers.bend = m.v; break;
+    case Ev::Mod:     syn->controllers.modWheel = m.v; break;
+    case Ev::Touch:   syn->controllers.aftertouch = m.v; break;
+    case Ev::Sustain:
+        pedal = m.a != 0;
+        if (!pedal) for (int i = 0; i < 128; ++i) if (sustained[i]) { sustained[i] = false; held[i] = false; syn->noteOff(i); }
+        break;
+    case Ev::Tempo:   syn->setTempo(m.v); break;
+    case Ev::Param:
+        if (m.a == engine::Volume) { volume = m.v; break; }
+        engine::setParam(syn->live(), m.a, m.v); syn->applyLive();
+        break;
+    case Ev::Switch:
+        if (m.a == engine::SwArp) {                       // przelaczenie arpeggiatora: bez wiszacych nut
+            syn->allNotesOff();
+            for (bool& h : held) h = false;
+        }
+        engine::setSw(syn->live(), m.a, m.v > 0.5f); syn->applyLive();
+        break;
+    case Ev::Load:
+        syn->setVoiceLimit(Synth::kVoices); vLimit = Synth::kVoices;
+        syn->setPatch(staged);
+        for (bool& h : held) h = false;
+        stagedFull = false;
+        break;
+    case Ev::Panic:
+        syn->allNotesOff();
+        for (int i = 0; i < 128; ++i) held[i] = sustained[i] = false;
+        pedal = false;
+        break;
+    }
+}
+
+// Najkrotszy z wielu przebiegow, na probke.
+template <class F> float measure(F&& f) {
+    uint32_t best = 0xFFFFFFFFu;
+    for (int i = 0; i < 60; ++i) { const uint32_t t = cycles(); f(); const uint32_t d = cycles() - t; if (d < best) best = d; }
+    return float(best) / 32.f;
+}
+
+void runBench(FxFast* fast, FxSlow* slow) {
+    static UnisonOsc o[4]; static StereoFilter f[2]; static Effects fx;
+    for (int i = 0; i < 4; ++i) o[i].init(tables, AUDIO_FS, 77u + uint32_t(i));
+    for (auto& x : f) x.init(AUDIO_FS);
+    auto voices = [](UnisonOsc& x, int v, float hz) { OscParams p; p.voices = uint8_t(v); p.detune = 0.4f; x.setParams(p); x.setFrequency(hz); x.noteOn(); };
+    auto osc = [&](int v) { voices(o[0], v, 220.f); return measure([] { o[0].render(bufL, bufR, 32); }); };
+    for (uint32_t i = 0; i < AUDIO_BLOCK; ++i) bufL[i] = bufR[i] = 0.f;
+    result.osc1 = osc(1); result.osc2 = osc(2); result.osc8 = osc(8);
+    for (float& x : bufL) x = 0.1f;
+    FilterParams fp; fp.cutoffHz = 2000.f; fp.resonance = 0.4f; fp.drive = 0.3f;
+    for (auto& x : f) x.set(fp);
+    result.filter = measure([] { f[0].process(bufL, bufR, 32); });
+    for (int i = 0; i < 4; ++i) voices(o[i], 8, 110.f * float(i + 1));
+    result.heavyNote = measure([] {
+        for (int p = 0; p < 2; ++p) {
+            for (int i = 0; i < 32; ++i) bufL[i] = bufR[i] = 0.f;
+            o[2 * p].render(bufL, bufR, 32); o[2 * p + 1].render(bufL, bufR, 32); f[p].process(bufL, bufR, 32);
+        }
+    });
+    FxParams xp; xp.dist = xp.phaser = xp.chorus = xp.eq = xp.delay = xp.reverb = xp.comp = true; xp.dlSmear = 0.3f; xp.cpRatio = 3.f; xp.cpThresholdDb = -10.f;
+    fx.init(fast, slow, AUDIO_FS); fx.set(xp);
+    result.fxAll = measure([] { fx.process(bufL, bufR, 32); });
+}
+} // namespace
+
+namespace engine {
+
+void init() {
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->LAR = 0xC5ACCE55u;
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    FPU->FPDSCR |= FPU_FPDSCR_FZ_Msk;                      // liczby zdenormalizowane = 0, takze w przerwaniach
+    __set_FPSCR(__get_FPSCR() | FPU_FPDSCR_FZ_Msk);
+
+    const uint32_t t0 = cycles();
+    tables = new (tableMem) WaveTables; tables->build();
+    result.tableMs = float(cycles() - t0) / (float(SystemCoreClock) / 1000.f);
+    auto* fast = reinterpret_cast<FxFast*>(fastMem);
+    auto* slow = static_cast<FxSlow*>(board_psram());
+    runBench(fast, slow);
+    syn = new (synthMem) Synth;
+    syn->init(tables, fast, slow, AUDIO_FS);
+    syn->setTempo(120.f);
+}
+
+void push(Ev e, uint8_t a, float v) {
+    const uint32_t m = __get_PRIMASK(); __disable_irq();   // dwa zrodla: petla glowna i UART
+    if (qw - qr < kQueue) { q[qw % kQueue] = {e, a, v}; __DMB(); ++qw; }
+    __set_PRIMASK(m);
+}
+
+bool load(const Patch& p) {
+    if (stagedFull) return false;
+    staged = p; __DMB(); stagedFull = true;
+    push(Ev::Load);
+    return true;
+}
+
+Stats stats() {
+    Stats s{vLoad, vPeak, vVoices, vLimit, audio_underruns()};
+    vPeak = 0.f;
+    return s;
+}
+const Bench& bench() { return result; }
+
+float param(const Patch& p, int i) {
+    switch (i) {
+    case Cutoff:    return p.ctlCutoff;
+    case Reso:      return p.ctlReso;
+    case Attack:    return p.amp[0].a;
+    case Decay:     return p.amp[0].d;
+    case Release:   return p.amp[0].r;
+    case LfoGain:   return p.lfo[0].gain;
+    case DelayWet:  return p.fx.dlWet;
+    case ReverbWet: return p.fx.rvWet;
+    default:        return 0.f;
+    }
+}
+void setParam(Patch& p, int i, float v) {
+    switch (i) {
+    case Cutoff:    p.ctlCutoff = v; break;
+    case Reso:      p.ctlReso = v; break;
+    case Attack:    p.amp[0].a = p.amp[1].a = v; break;
+    case Decay:     p.amp[0].d = p.amp[1].d = v; break;
+    case Release:   p.amp[0].r = p.amp[1].r = v; break;
+    case LfoGain:   p.lfo[0].gain = v; break;
+    case DelayWet:  p.fx.dlWet = v; break;
+    case ReverbWet: p.fx.rvWet = v; break;
+    default: break;
+    }
+}
+static bool* swPtr(Patch& p, int i) {
+    bool* t[SwitchCount] = {&p.arpOn, &p.fx.dist, &p.fx.phaser, &p.fx.chorus, &p.fx.eq, &p.fx.delay, &p.fx.reverb, &p.fx.comp};
+    return t[i];
+}
+bool sw(const Patch& p, int i) { return *swPtr(const_cast<Patch&>(p), i); }
+void setSw(Patch& p, int i, bool on) { *swPtr(p, i) = on; }
+
+} // namespace engine
+
+extern "C" void audio_fill(int16_t* lr) {
+    const uint32_t t0 = cycles();
+    while (qr != qw) { const Msg m = q[qr % kQueue]; ++qr; handle(m); }
+    syn->render(bufL, bufR, int(AUDIO_BLOCK));
+    const float g = volume;
+    for (uint32_t i = 0; i < AUDIO_BLOCK; ++i) {           // lagodny ogranicznik zamiast trzasku
+        const float in[2] = {bufL[i] * g, bufR[i] * g};
+        for (int c = 0; c < 2; ++c) {
+            float x = in[c] < -1.5f ? -1.5f : (in[c] > 1.5f ? 1.5f : in[c]);
+            x -= (4.f / 27.f) * x * x * x;
+            lr[2u * i + uint32_t(c)] = int16_t(x * 32600.f);
+        }
+    }
+    const float budget = float(SystemCoreClock) / AUDIO_FS * float(AUDIO_BLOCK);
+    const float load = float(cycles() - t0) / budget;
+    vLoad = vLoad + 0.05f * (load - vLoad);
+    if (load > vPeak) vPeak = load;
+    vVoices = syn->activeVoices();
+
+    // Za malo czasu: mniej glosow. Po spokojnej sekundzie jeden wiecej.
+    if (load > 0.93f && vVoices > 1) { syn->setVoiceLimit(vVoices - 1); calm = 0.f; }
+    else if (vLoad < 0.75f && syn->voiceLimit() < Synth::kVoices) {
+        calm += float(AUDIO_BLOCK) / AUDIO_FS;
+        if (calm > 1.f) { syn->setVoiceLimit(syn->voiceLimit() + 1); calm = 0.f; }
+    }
+    vLimit = syn->voiceLimit();
+}
