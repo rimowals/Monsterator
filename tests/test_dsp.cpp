@@ -49,7 +49,7 @@ int main() {
         OscParams p; p.retrig = true;
         auto x = osc(p, 440.f, 48000);
         const double a1 = amp(x, 440);
-        CHECK(std::fabs(a1 - 0.63662 * 0.70711) < 0.005);          // 2/pi * pan srodkowy
+        CHECK(std::fabs(a1 - 0.63662) < 0.005);                    // 2/pi
         CHECK(std::fabs(dB(amp(x, 880) / a1) + 6.02) < 0.1);
         CHECK(std::fabs(dB(amp(x, 4400) / a1) + 20.0) < 0.2);
     });
@@ -83,35 +83,43 @@ int main() {
             CHECK(std::fabs(dB(amp(x, k * f0) / amp(x, f0)) + 20 * std::log10(k)) < 3.0);
         }
     });
-    test("Unisono: moc niezalezna od liczby glosow", [] {
-        auto rms = [](int v) { OscParams p; p.voices = uint8_t(v); p.detuneCents = 15; p.stereo = 0;
-            auto x = osc(p, 220, 96000); double s = 0; for (float a : x) s += a * a; return dB(std::sqrt(s / double(x.size()))); };
-        const double r1 = rms(1);
-        for (int v : {2, 4, 7, 8}) CHECK(std::fabs(rms(v) - r1) < 2.5);
+    test("Unisono: glosnosc 0.4 + 1.6/n, skrajne glosy w lewo i w prawo", [] {
+        for (int v : {2, 4, 8}) {
+            UnisonOsc o; o.init(&wt, SR, 1); OscParams p; p.voices = uint8_t(v); p.detune = 0.5f; p.stereo = 1; p.wave = Wave::Sine;
+            o.setParams(p); o.setFrequency(220); o.noteOn();
+            std::vector<float> l(96000, 0.f), r(96000, 0.f); o.render(l.data(), r.data(), 96000);
+            double e = 0; for (float x : l) e += x * x;
+            const double g = 0.4 + 1.6 / v, want = std::sqrt(v / 2 * g * g / 2);
+            CHECK(std::fabs(dB(std::sqrt(e / 96000) / want)) < 0.7);
+        }
     });
     test("Oscylator: wynik nie zalezy od rozmiaru bloku", [] {
-        OscParams p; p.voices = 7; p.detuneCents = 20;
+        OscParams p; p.voices = 7; p.detune = 0.5f;
         CHECK(osc(p, 330, 6000, 32) == osc(p, 330, 6000, 111));
     });
 
-    test("LP24: -3 dB na cutoffie, -24 dB/okt", [] {
+    test("LP24: -12 dB na cutoffie, -24 dB/okt", [] {
         FilterParams f; f.cutoffHz = 1000;
-        CHECK(std::fabs(gainAt(f, 100)) < 0.2);
-        CHECK(std::fabs(gainAt(f, 1000) + 3.0) < 0.3);
-        CHECK(std::fabs(gainAt(f, 4000) - gainAt(f, 2000) + 24.5) < 1.5);
+        CHECK(std::fabs(gainAt(f, 50)) < 0.2);
+        CHECK(std::fabs(gainAt(f, 1000) + 12.0) < 0.3);
+        CHECK(std::fabs(gainAt(f, 8000) - gainAt(f, 4000) + 24.0) < 3.0);
     });
     test("LP12, HP24, BP", [] {
         FilterParams f; f.cutoffHz = 1000; f.slope24 = false;
-        CHECK(std::fabs(gainAt(f, 4000) - gainAt(f, 2000) + 12.3) < 1.0);
+        CHECK(std::fabs(gainAt(f, 8000) - gainAt(f, 4000) + 12.0) < 1.5);
         f.slope24 = true; f.type = FilterType::HighPass;
-        CHECK(std::fabs(gainAt(f, 10000)) < 0.3 && gainAt(f, 250) < -45);
+        CHECK(std::fabs(gainAt(f, 18000)) < 0.6 && gainAt(f, 125) < -60);
         f.type = FilterType::BandPass;
-        CHECK(std::fabs(gainAt(f, 1000)) < 0.3 && gainAt(f, 100) < -25 && gainAt(f, 10000) < -25);
+        CHECK(gainAt(f, 1000) > -6 && gainAt(f, 100) < -30 && gainAt(f, 10000) < -30);
+    });
+    test("Skala cutoffu: 1548 Hz na srodku, 1 jednostka modulacji = oktawa", [] {
+        CHECK(std::fabs(StereoFilter::cutoffHz(.5f, .5f, 0, 60, 0) - 1548) < 1);
+        CHECK(std::fabs(StereoFilter::cutoffHz(.3f, .5f, 0, 60, 1) / StereoFilter::cutoffHz(.3f, .5f, 0, 60, 0) - 2) < .01);
     });
     test("Rezonans podbija cutoff", [] {
-        FilterParams f; f.cutoffHz = 1000; f.resonance = 0.8f;
-        const double g = gainAt(f, 1000, 0.01f);
-        std::printf("     rezonans 80%%: %+.1f dB\n", g);
+        FilterParams f; f.cutoffHz = 1000; f.resonance = 1.f;
+        const double g = gainAt(f, 1000, 0.01f) - gainAt(f, 50, 0.01f);
+        std::printf("     rezonans 10: %+.1f dB\n", g);
         CHECK(g > 10);
     });
     test("Stabilnosc: skrajne ustawienia i skoki cutoffu", [] {
@@ -127,7 +135,7 @@ int main() {
                 flt.process(l, q, 32);
                 for (float v : l) { finite = finite && std::isfinite(v); peak = std::fmax(peak, std::fabs(v)); }
             }
-            CHECK(finite); CHECK(peak < 100);
+            CHECK(finite); CHECK(peak < 371);   // granica: 16 (wagi HP24) * prog nasycenia przy drive 0
         }
     });
 

@@ -97,7 +97,7 @@ void Arpeggiator::rebuild() {
         for (int i = 0; i < U; ++i) push(up[i]);
         break;
     }
-    if (seqLen_ > 0) seqIdx_ %= seqLen_; else seqIdx_ = 0;
+    // seqIdx_ zostaje: dogrywanie klawiszy w trakcie nie cofa wzoru (zmierzone).
 }
 
 void Arpeggiator::flushOffFor(uint8_t note, uint32_t frame, NoteSink& out) {
@@ -129,11 +129,20 @@ void Arpeggiator::tick(double t, uint32_t frame, NoteSink& out) {
     nextTick_ = gridTime_ + ((tickCount_ & 1u) ? double(p_.swing) * len : 0.0);
 
     if (seqLen_ == 0) return;
-    if (st.velocity == 0) return;               // pauza: krok mija, kolejnosc nut stoi
+    // Hold i transpozycja kroku dzialaja tylko w Step i Chord, a velocity 0 pauzuje tylko przy zrodlach z kroku.
+    const bool pattern = p_.mode == ArpMode::Step || p_.mode == ArpMode::Chord;
+    const bool stepVel = p_.velSource >= VelocitySource::Step;
+    const bool lastStep = p_.wrap > 0 ? ++wrapCount_ >= p_.wrap : stepIdx_ == 0;   // koniec wzoru
+    auto advance = [&] {
+        if (!lastStep) return;
+        if (pattern) ++chordOct_;
+        if (p_.wrap > 0) { wrapCount_ = 0; seqIdx_ = 0; stepIdx_ = 0; }
+    };
+    if (stepVel && st.velocity == 0) { advance(); return; }                        // pauza
     // Hold: do nastepnego kroku plus 1 probka zakladki, zeby glos mono przeszedl legato.
-    const double noteLen = st.hold ? (nextTick_ - t) + 1.0 : len * double(p_.gate);
+    const double noteLen = (pattern && st.hold) ? (nextTick_ - t) + 1.0 : (nextTick_ - t) * double(p_.gate);
 
-    const int tr = st.transpose + p_.transpose;
+    const int tr = (pattern ? st.transpose : 0) + p_.transpose;
     const int oct = p_.octaves < 1 ? 1 : (p_.octaves > 4 ? 4 : p_.octaves);
 
     auto velFor = [&](uint8_t keyVel) -> uint8_t {
@@ -147,16 +156,13 @@ void Arpeggiator::tick(double t, uint32_t frame, NoteSink& out) {
     };
 
     switch (p_.mode) {
-    case ArpMode::Chord: {
-        const int o = 12 * (chordOct_++ % oct);
+    case ArpMode::Chord:                          // oktawa zmienia sie po calym wzorze
         for (int i = 0; i < heldCount_; ++i)
-            emitNote(t, frame, sorted_[i].note + o + tr, velFor(sorted_[i].vel), noteLen, out);
+            emitNote(t, frame, sorted_[i].note + 12 * (chordOct_ % oct) + tr, velFor(sorted_[i].vel), noteLen, out);
         break;
-    }
-    case ArpMode::Step: {                         // TODO(weryfikacja): czy Step bierze najnizsza nute?
-        const Held& h = sorted_[0];
-        emitNote(t, frame, h.note + 12 * (seqIdx_ % oct) + tr, velFor(h.vel), noteLen, out);
-        ++seqIdx_;
+    case ArpMode::Step: {                         // ostatnio nacisniety klawisz (wzorzec: ostatni albo najwyzszy)
+        const Held& h = held_[heldCount_ - 1];
+        emitNote(t, frame, h.note + 12 * (chordOct_ % oct) + tr, velFor(h.vel), noteLen, out);
         break;
     }
     case ArpMode::Random: {
@@ -165,14 +171,15 @@ void Arpeggiator::tick(double t, uint32_t frame, NoteSink& out) {
         break;
     }
     default: {
-        const Held& h = seq_[seqIdx_ % seqLen_];
+        if (seqIdx_ >= seqLen_) seqIdx_ = 0;
+        const Held& h = seq_[seqIdx_];
         emitNote(t, frame, h.note + tr, velFor(h.vel), noteLen, out);
-        seqIdx_ = (seqIdx_ + 1) % seqLen_;
+        ++seqIdx_;
         break;
     }
     }
 
-    if (p_.wrap > 0 && ++wrapCount_ >= p_.wrap) { wrapCount_ = 0; seqIdx_ = 0; chordOct_ = 0; }
+    advance();
 }
 
 void Arpeggiator::process(uint32_t frames, NoteSink& out) {

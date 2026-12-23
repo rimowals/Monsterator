@@ -27,7 +27,7 @@ ARP_HOLD, ARP_PITCH, ARP_VEL = 149, 165, 181
 POLY, MONO = 139, 80
 MODES = ["Up", "Down", "Up/Down", "Up/Down2", "Down/Up", "Down/Up2", "Random", "Ordered", "Step", "Chord"]
 VELO = ["Key", "Hold", "Step", "Step + Key", "Step + Hold"]
-WAVES = ["Sine", "Saw", "Triangle?", "Pulse", "HPulse?", "QPulse?", "TriSaw?", "Noise"]
+WAVES = ["Sine", "Saw", "Triangle", "Pulse", "HPulse", "QPulse", "TriSaw", "Noise"]
 LFOW = ["Sine", "Saw", "Ramp", "Triangle", "Pulse", "Half Pulse", "Quarter Pulse", "TriSaw", "Lorenz", "S&H", "Random"]
 SRC = ["-", "Velocity", "Mod Wheel", "KeyTrack", "Amp Env A", "Amp Env B", "Mod Env 1", "Mod Env 2", "LFO 1", "LFO 2", "Aftertouch", "Step Velocity"]
 DST = ["-", "Volume A", "Volume B", "Volume AB", "Pitch A", "Pitch B", "Pitch AB", "Phase A", "Phase B", "Phase AB", "Pan A", "Pan B", "Pan AB",
@@ -40,12 +40,12 @@ FXP = {  # pokretla 0-10: nazwa -> parametry
     "DELAY": {"L": 32, "R": 33, "lowcut": 28, "highcut": 27, "smear": 30, "spread": 31, "fb": 26, "width": 34, "wet": 25},
     "REVERB": {"predelay": 144, "damp": 142, "size": 145, "width": 146, "wet": 143}, "COMP": {"ratio": 22, "thresh": 24, "attack": 21, "release": 23}}
 AMOUNT = [197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 208, 209, 211, 212, 214, 215]   # cel i-tej ilosci: 225 + i
-FILTERS = ["bypass", "LP", "BP?", "HP?"]
+FILTERS = ["bypass", "LP", "BP", "HP"]
 
 # Cykle na probke stereo: glos i filtr z analizy statycznej kodu dla Cortex-M7 (llvm-mca, bez opoznien pamieci),
 # nuta (obwiednie, VCA) i stala (efekty) to szacunek. DO ZASTAPIENIA POMIAREM: firmware/bench.
 CPU_HZ, SR, SAFE = 600e6, 48000, 0.70
-CYC_VOICE, CYC_FILTER, CYC_NOTE, CYC_FIXED = 25, 150, 60, 1400
+CYC_VOICE, CYC_FILTER, CYC_NOTE, CYC_FIXED = 25, 170, 60, 1400
 
 
 def load(path):
@@ -88,7 +88,7 @@ def show(nr, name, p):
         print(f"  OSC {k}: {WAVES[round(p[b + 11] * 7)]:9} glosy {round(p[b + 9] * 8)}  okt {round((p[b + 4] - .5) * 6):+d}  nuta {round((p[b + 3] - .5) * 14):+d}"
               f"  vol {p[b + 10] * 10:.2f}  faza {p[b + 6] * 360:.0f}  det {p[b] * 10:.2f}  stereo {p[b + 8] * 10:.2f}  retrig {int(p[b + 7] >= .5)}")
     for k, b, e in (("A", 42, 0), ("B", 48, 4)):
-        print(f"  FILTR {k}: {FILTERS[round(p[b + 4] * 3)]} {12 if p[b + 5] >= .5 else 24} dB  wejscie {['wlasne', 'AB', 'drugie'][round(p[b + 2] * 2)]}"
+        print(f"  FILTR {k}: {FILTERS[round(p[b + 4] * 3)]} {12 if p[b + 5] >= .5 else 24} dB  wejscie {['wlasne', 'AB', 'brak'][round(p[b + 2] * 2)]}"
               f"  cut {p[b] * 10:.2f}  reso {p[b + 3] * 10:.2f}  drive {p[b + 1] * 10:.2f}   AMP ADSR " + " ".join(f"{p[e + i] * 10:.2f}" for i in (0, 1, 3, 2)))
     print(f"  ARP {'ON ' if x['arp'] else 'off'} {MODES[round(p[9] * 9)]}, velo {VELO[round(p[12] * 4)]}, okt {round(p[10] * 3) + 1}, wrap {round(p[13] * 16) or '-'}, time {p[11] * 10:.2f}, gate {p[8] * 10:.2f}")
     print("    hold     ", " ".join("  ->" if v >= .5 else "   ." for v in p[ARP_HOLD:ARP_HOLD + 16]))

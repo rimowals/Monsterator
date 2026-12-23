@@ -17,16 +17,19 @@ void harmonic(Wave w, int k, float& a, float& b) {
         a = 4.f / (kPi * fk) * s * c;
         b = 4.f / (kPi * fk) * s * s;
     };
-    const float saw = 2.f / (kPi * fk);
+    const float saw = ((k & 1) ? 2.f : -2.f) / (kPi * fk);          // rosnie od 0, skok w polowie okresu
     const float tri = (k & 1) ? 8.f / (kPi * kPi * fk * fk) * ((k & 2) ? -1.f : 1.f) : 0.f;
     switch (w) {
     case Wave::Sine:     b = (k == 1) ? 1.f : 0.f; break;
     case Wave::Saw:      b = saw; break;
     case Wave::Triangle: b = tri; break;
-    case Wave::Pulse:    pulse(0.5f); break;
-    case Wave::HPulse:   pulse(0.25f); break;    // zalozenie: wypelnienie 1/4
-    case Wave::QPulse:   pulse(0.125f); break;   // zalozenie: wypelnienie 1/8
-    case Wave::TriSaw:   b = 0.5f * (saw + tri); break; // zalozenie: srednia obu fal
+    // Ksztalty i polaryzacja zmierzone na probkach wzorcowych.
+    case Wave::Pulse:    pulse(0.5f);   a = -a; b = -b; break;
+    case Wave::HPulse:   pulse(0.25f);  a = -a; b = -b; break;
+    case Wave::QPulse:   pulse(0.125f); a = -a; b = -b; break;
+    case Wave::TriSaw:   // opadajaca rampa, w drugiej polowie okresu odwrocona: tylko nieparzyste harmoniczne
+        if (k & 1) { b = 0.96f * 2.f / (kPi * fk); a = 4.f / (kPi * kPi * fk * fk); }
+        break;
     default: break;
     }
 }
@@ -74,28 +77,41 @@ void UnisonOsc::init(const WaveTables* wt, float sr, uint32_t seed) {
     setParams(p_);
 }
 
+// Strona, na ktora trafia kolejny glos unisono (od najnizszego): zmierzone na probkach. 0 = srodek.
+static const int8_t kSide[9][8] = {
+    {0}, {0}, {-1, 1}, {-1, 0, 1}, {-1, 1, -1, 1}, {-1, 1, 0, -1, 1},
+    {-1, 1, 1, -1, -1, 1}, {-1, 1, -1, 0, 1, -1, 1}, {-1, 1, 1, -1, 1, -1, -1, 1}};
+
 void UnisonOsc::setParams(const OscParams& p) {
     p_ = p;
     if (p_.voices > kMaxVoices) p_.voices = kMaxVoices;
     const int n = p_.voices;
-    if (n == 0) return;
-    const float g = (p_.invert ? -1.f : 1.f) * p_.level / std::sqrt(float(n));
     for (int i = 0; i < n; ++i) {
         const float x = (n > 1) ? 2.f * float(i) / float(n - 1) - 1.f : 0.f;   // -1..1
-        ratio_[i] = std::exp2(x * p_.detuneCents / 1200.f);                   // TODO(strojenie): rozklad liniowy
-        // Panorama na przemian, zeby srodek stroju nie uciekal na jedna strone.
-        float pan = p_.pan + ((i & 1) ? -x : x) * p_.stereo;
-        pan = pan < -1.f ? -1.f : (pan > 1.f ? 1.f : pan);
-        const float th = (pan + 1.f) * kPi * 0.25f;
-        gl_[i] = g * std::cos(th);
-        gr_[i] = g * std::sin(th);
+        ratio_[i] = 1.f + x * 0.0294f * float(n) * p_.detune * p_.detune * p_.detune;
     }
+    updateGains();
     updateIncrements();
+}
+
+void UnisonOsc::setLevelPan(float level, float pan) { p_.level = level; p_.pan = pan; updateGains(); }
+
+void UnisonOsc::updateGains() {
+    const int n = p_.voices;
+    if (n == 0) return;
+    // Panorama liniowa: na srodku oba kanaly maja 1, skrajnie jeden ma 2. Glosnosc: 0.4 + 1.6/n (zmierzone).
+    const float g = (p_.invert ? -0.5f : 0.5f) * p_.level * (n > 1 ? 0.4f + 1.6f / float(n) : 2.f);
+    for (int i = 0; i < n; ++i) {
+        float pan = p_.pan + float(kSide[n][i]) * p_.stereo;
+        pan = pan < -1.f ? -1.f : (pan > 1.f ? 1.f : pan);
+        gl_[i] = g * (1.f - pan);
+        gr_[i] = g * (1.f + pan);
+    }
 }
 
 void UnisonOsc::noteOn() {
     const uint32_t base = uint32_t(int64_t(double(p_.phase) * 4294967296.0));
-    for (int i = 0; i < kMaxVoices; ++i) phase_[i] = p_.retrig ? base : xorshift(rng_);
+    for (int i = 0; i < kMaxVoices; ++i) phase_[i] = p_.retrig ? base : base + xorshift(rng_);
 }
 
 void UnisonOsc::setFrequency(float hz) { hz_ = hz; updateIncrements(); }
@@ -104,7 +120,7 @@ void UnisonOsc::updateIncrements() {
     const float k = 4294967296.f / sr_;
     for (int i = 0; i < p_.voices; ++i) {
         float f = hz_ * ratio_[i];
-        const float top = 0.45f * sr_;
+        const float top = 0.4994f * sr_;
         if (f > top) f = top;
         inc_[i] = uint32_t(f * k);
     }
@@ -115,7 +131,8 @@ void UnisonOsc::render(float* __restrict left, float* __restrict right, int fram
 
     if (p_.wave == Wave::Noise) {                // jeden generator niezaleznie od liczby glosow
         uint32_t s = rng_;
-        const float gl = gl_[0] * 4.6566e-10f, gr = gr_[0] * 4.6566e-10f;
+        const float k = 3.34f * 4.6566e-10f;           // poziom szumu wzgledem pily (zmierzony)
+        const float gl = gl_[0] * k, gr = gr_[0] * k;
         for (int n = 0; n < frames; ++n) {
             const float x = float(int32_t(xorshift(s)));
             left[n] += x * gl; right[n] += x * gr;

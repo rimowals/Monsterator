@@ -28,7 +28,7 @@ mon_bench_run();
 | Pole | Szacunek |
 |---|---|
 | `per_voice` | ok. 25 cykli |
-| `filter24` | ok. 150 cykli |
+| `filter24` | ok. 170 cykli |
 | `note_heavy` | ok. 1100 cykli |
 
 Budżet: 12 500 cykli na próbkę przy 600 MHz i 48 kHz, bezpiecznie 8 750.

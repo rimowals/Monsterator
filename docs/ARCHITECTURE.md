@@ -31,22 +31,18 @@ które trzeba odchudzić (np. unisono 8 → 6).
 - Wejście: noteOn/noteOff i tempo. Wyjście: zdarzenia nut z pozycją w buforze (`NoteSink`).
 - Wynik nie zależy od rozmiaru bloku audio (jest na to test).
 - Kolejność zdarzeń w tej samej chwili: najpierw note-off, potem note-on.
-- Pauza (velocity 0) zużywa krok, ale nie przesuwa kolejności nut.
-- Hold w kroku: krok gra własną nutę i trzyma ją do następnego kroku (z zakładką 1 próbki, dla mono legato). Wniosek z banku: kroki z hold mają własne transpozycje.
+- Zachowanie sprawdzone na próbkach z oryginału nuta po nucie: kolejność w trybach, oktawy, wrap, gate, swing, hold.
+- Hold i transpozycja kroków działają w trybach Step i Chord. Step gra ostatni klawisz, oktawa zmienia się po całym wzorze.
+- Velocity 0 pauzuje tylko wtedy, gdy źródło velocity obejmuje krok.
 
-### Do potwierdzenia na nagraniach z oryginału
+### Do potwierdzenia (druga paczka próbek)
 
-- Hold w kroku: patrz wyżej, potwierdzić słuchem.
-- Tryb Step: czy bierze najniższą trzymaną nutę i jak w nim działają oktawy.
-- Wrap: czy zeruje też licznik oktaw.
-- Start: natychmiast po naciśnięciu czy na siatce tempa (dziś: natychmiast).
-- Latch: zachowanie przy dogrywaniu nut do trzymanego akordu.
-- Swing: oryginał ma pokrętło 0–200. W banku 1 na wszystkich obejrzanych brzmieniach stoi na 0. Skala do ustalenia, prawdopodobnie parametr 243.
-- Źródło velocity: 5 opcji jest w kodzie; do sprawdzenia nazwy nr 1 i 2 oraz sposób łączenia krok + klawisz (dziś mnożenie).
-- Tryb Step (nr 8) ma ok. 60% brzmień z włączonym ARP, więc jego weryfikacja jest najważniejsza.
+- Łączenie krok + klawisz w velocity, Step przy różnej kolejności klawiszy, wrap w trybie Step.
+- Skala KeyTrack i Step Velocity jako źródeł modulacji, modulacja fazy, tryb portamento Slide, kształty LFO.
+- Czy obwiednia głośności stoi przed filtrem (dziś: tak).
 
 ## Bank brzmień
 
 1. Format odczytany, mapa w `docs/PARAMETERS.md`, raport: `tools/bankdump.py bank/FactoryBank1.fxb`.
-2. Do ustalenia: krzywe (cutoff, czasy obwiedni) i parametry oznaczone „?”.
+2. Skale zmierzone; porównanie silnika z oryginałem: `tools/compare_reference.py`.
 3. Konwerter → `Patch` (własny format, wersjonowany) + raport polifonii dla każdego brzmienia.

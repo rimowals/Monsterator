@@ -14,6 +14,8 @@ import argparse
 import csv
 import glob
 import os
+import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -125,6 +127,52 @@ def tests():
     return T
 
 
+def extra_tests():
+    """Druga tura: rzeczy, ktorych pierwsza nie rozstrzygnela, i cale brzmienia z banku 1."""
+    T = []
+    A3 = [(57, 100, 0, 1.0)]
+    LP24, NOISE = {46: 1 / 3, 47: 0}, {92: 1}
+    arp = {217: 1, 8: .5, 9: 0, 10: 0, 11: .5, 12: 0, 13: 0}
+    vol = {91: 0, 207: 1 / 11, 205: 1, 233: 1 / 32}                    # Velocity -> Volume A
+    def add(name, ch, notes=A3, dur=1.5): T.append((name, ch, notes, dur))
+    def chord(vel): return [(n, v, 0, 5.0) for n, v in zip((57, 64, 72), vel)]
+    for v in range(5):
+        add(f"x_velo{v}", {**arp, **vol, 12: v / 4, 181: 40 / 127, 182: 1, 183: 80 / 127}, chord((120, 60, 90)), 5.3)
+        add(f"x_velostep{v}", {**arp, **vol, 9: 8 / 9, 12: v / 4, 181: 40 / 127, 182: 1, 183: 0}, [(57, 90, 0, 5)], 5.3)
+    add("x_step_order", {**arp, 9: 8 / 9}, [(72, 100, 0, 5), (57, 100, .02, 5), (64, 100, .04, 5)], 5.3)
+    add("x_step_wrap", {**arp, 9: 8 / 9, 10: 1 / 3, 13: 4 / 16, 166: .75, 170: .5 + 5 / 48}, A3[:0] + [(57, 100, 0, 5)], 5.3)
+    for n in (33, 57, 81):
+        add(f"x_keytrack_{n}", {207: 3 / 11, 205: .55, 233: 4 / 32}, [(n, 100, 0, 1.0)])
+    for v in (.3, .5):
+        add(f"x_modenv_{v}", {207: 6 / 11, 205: .6, 233: 4 / 32, 71: 0, 72: v, 74: 0}, [(57, 100, 0, 2.5)], 3)
+        add(f"x_modenvatt_{v}", {207: 6 / 11, 205: .6, 233: 4 / 32, 71: v, 74: 1}, [(57, 100, 0, 2.5)], 3)
+        add(f"x_ampmod_{v}", {207: 4 / 11, 205: .6, 233: 4 / 32, 1: v, 3: .3}, [(57, 100, 0, 2.5)], 3)
+    add("x_env_filter", {**LP24, 42: .6, 43: .5, 45: .9, 2: .3}, [(45, 100, 0, .5)], 2)
+    for w in range(11):
+        add(f"x_lfo_{w}", {58: 0, 59: 1, 61: .5, 62: w / 10, 201: .6, 229: 4 / 32}, [(69, 100, 0, 3.8)], 4)
+    for v in (0, .5, 1):
+        add(f"x_phase_{v}", {92: 1 / 7, 207: 1 / 11, 205: v, 233: 7 / 32}, [(57, 127, 0, 1.0)])
+    for d in (.05, .1, .15):
+        add(f"x_drive_{d}", {**LP24, 42: .6, 43: d})
+    add("x_porta_slide", {80: 1, 140: 0, 141: .6}, [(45, 100, 0, .5), (57, 100, .7, 1.5), (69, 100, 1.4, 2.5)], 3)
+    add("x_porta_normal", {80: 1, 140: 1, 141: .6}, [(45, 100, 0, .5), (57, 100, .7, 1.5), (69, 100, 1.4, 2.5)], 3)
+    import render_bank
+    bank = bankdump.load(os.path.join(ROOT, "bank", "FactoryBank1.fxb"))
+    for k in dict.fromkeys([1, 4, 10, 293, 84, 90, 217, 230] + list(range(7, 512, 13))):
+        name, p = bank[k - 1]
+        notes, dur = render_bank.phrase(name, p, 120)
+        notes = [(n, v, a, b) for n, v, a, b in notes if a < 6]
+        dur = min(dur, 7.5)
+        full = {i: x for i, x in enumerate(p)}
+        T.append((f"b_{k:03d}_wet", full, notes, dur))
+        T.append((f"b_{k:03d}_dry", {**full, **{i: 0 for i in range(218, 225)}}, notes, dur))
+    return T
+
+
+def all_tests():
+    return tests() + extra_tests()
+
+
 def midi(notes):
     ev = []
     for n, v, a, b in notes:
@@ -166,55 +214,101 @@ def match(plug, banks):
     return best
 
 
-def render(plug, outdir, only=None):
+def find_plugin(path):
+    if path:
+        return path
+    root = os.path.join(os.environ.get("CommonProgramFiles", r"C:\Program Files\Common Files"), "VST3")
+    hits = glob.glob(os.path.join(root, "**", "Sylenth1*.vst3"), recursive=True)
+    if not hits:
+        raise SystemExit(f"Nie znalazlem Sylenth1.vst3 w {root}. Podaj --plugin \"sciezka\".")
+    return hits[0]
+
+
+def quit_now(code):
+    """Konczy proces od razu: niektore wtyczki zawieszaja sie przy zamykaniu."""
+    sys.stdout.flush()
+    os._exit(code)
+
+
+def child_check(path, out):
+    from pedalboard import load_plugin
+    plug = load_plugin(path)
+    dump_params(plug, os.path.join(out, "params.csv"))
+    ok, who = match(plug, sorted(glob.glob(os.path.join(ROOT, "bank", "*.fxb"))))
+    print(f"Parametrow: {len(plug._parameters)}. Zgodnosc numeracji z bankiem: {ok}/{NPAR} ({who})")
+    quit_now(0 if ok >= NPAR * .95 else 3)
+
+
+def child_render(path, out, name):
+    from pedalboard import load_plugin
     from pedalboard.io import AudioFile
-    params = list(plug._parameters)
-    zero, T = base(), tests()
-    if only:
-        T = [t for t in T if t[0].startswith(only)]
-    with open(os.path.join(outdir, "tests.csv"), "w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(["plik", "zmiany", "nuty", "szczyt"])
-        for k, (name, ch, notes, dur) in enumerate(T):
-            v = list(zero)
-            for i, x in ch.items():
-                v[i] = x
-            set_all(params, v)
-            y = plug(midi(notes), duration=LEAD + dur, sample_rate=SR, num_channels=2, buffer_size=256, reset=True)
-            with AudioFile(os.path.join(outdir, name + ".wav"), "w", SR, 2, bit_depth=32) as f:
-                f.write(y)
-            w.writerow([name + ".wav", " ".join(f"{i}={x:.6g}" for i, x in ch.items()), notes, f"{abs(y).max():.5f}"])
-            print(f"\r{k + 1}/{len(T)} {name:24}", end="", flush=True)
-    print()
+    _, ch, notes, dur = next(t for t in all_tests() if t[0] == name)
+    v = base()
+    for i, x in ch.items():
+        v[i] = x
+    plug = load_plugin(path)
+    set_all(list(plug._parameters), v)
+    y = plug(midi(notes), duration=LEAD + dur, sample_rate=SR, num_channels=2, buffer_size=256, reset=True)
+    tmp = os.path.join(out, "_tmp.wav")
+    with AudioFile(tmp, "w", SR, 2, bit_depth=32) as f:
+        f.write(y)
+    os.replace(tmp, os.path.join(out, name + ".wav"))    # pelny plik albo zaden
+    quit_now(0)
+
+
+def run_child(args, limit):
+    """Kod wyjscia podprocesu; None = przekroczony czas."""
+    try:
+        return subprocess.run([sys.executable, os.path.abspath(__file__)] + args, timeout=limit).returncode
+    except subprocess.TimeoutExpired:
+        return None
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--plugin", help="pelna sciezka do Sylenth1.vst3")
-    ap.add_argument("--only", help="tylko testy o nazwach zaczynajacych sie od ...")
+    ap.add_argument("--only", default="", help="tylko testy o nazwach zaczynajacych sie od ...")
+    ap.add_argument("--child", help=argparse.SUPPRESS)
     a = ap.parse_args()
-    from pedalboard import load_plugin
-
-    path = a.plugin
-    if not path:
-        root = os.path.join(os.environ.get("CommonProgramFiles", r"C:\Program Files\Common Files"), "VST3")
-        hits = glob.glob(os.path.join(root, "**", "Sylenth1*.vst3"), recursive=True)
-        if not hits:
-            raise SystemExit(f"Nie znalazlem Sylenth1.vst3 w {root}. Podaj --plugin \"sciezka\".")
-        path = hits[0]
+    path = find_plugin(a.plugin)
     out = os.path.join(ROOT, "bank", "ref")
     os.makedirs(out, exist_ok=True)
-    print("Laduje:", path)
-    plug = load_plugin(path)
-    dump_params(plug, os.path.join(out, "params.csv"))
-    print(f"Parametrow: {len(plug._parameters)}, zapisane w {os.path.join(out, 'params.csv')}")
+    if a.child == "*check":
+        child_check(path, out)
+    if a.child:
+        child_render(path, out, a.child)
 
-    ok, who = match(plug, sorted(glob.glob(os.path.join(ROOT, "bank", "*.fxb"))))
-    print(f"Zgodnosc numeracji z bankiem: {ok}/{NPAR} (preset: {who})")
-    if ok < NPAR * .95:
-        raise SystemExit("Numeracja sie nie zgadza, wiec nie renderuje. Wystarczy mi plik params.csv.")
-    render(plug, out, a.only)
-    print("Gotowe:", out)
+    print("Wtyczka:", path, flush=True)
+    code = run_child(["--plugin", path, "--child", "*check"], 180)
+    if code == 3:
+        raise SystemExit("Numeracja sie nie zgadza, wiec nie renderuje. Przenies tylko plik bank\\ref\\params.csv.")
+    if code != 0:
+        raise SystemExit(f"Wtyczka nie dala sie wczytac (kod {code}). Skopiuj komunikaty powyzej.")
+
+    T = [t for t in all_tests() if t[0].startswith(tuple(a.only.split(',')))]
+    with open(os.path.join(out, "tests.csv"), "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["plik", "zmiany", "nuty"])
+        for name, ch, notes, _ in T:
+            w.writerow([name + ".wav", " ".join(f"{i}={x:.6g}" for i, x in ch.items()), notes])
+    bad, streak = [], 0
+    for k, (name, *_) in enumerate(T):
+        if os.path.exists(os.path.join(out, name + ".wav")):
+            continue                                     # wznowienie: gotowe pliki pomijamy
+        print(f"{k + 1}/{len(T)} {name}", flush=True)
+        for _ in range(2):
+            code = run_child(["--plugin", path, "--child", name], 90)
+            if code == 0:
+                break
+            print("   blad:", "przekroczony czas" if code is None else f"kod {code}", flush=True)
+        streak = 0 if code == 0 else streak + 1
+        if code != 0:
+            bad.append(name)
+        if streak == 3:
+            print("Trzy bledy z rzedu, przerywam. Skopiuj komunikaty powyzej.")
+            break
+    print(f"Nieudane: {', '.join(bad) or 'brak'}. Pakuje wyniki...")
+    print("Gotowe. Przenies ten plik:", shutil.make_archive(out, "zip", out))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,76 @@
+// Monsterator - silnik: do 16 glosow, modulacje, arpeggiator. Bez efektow.
+#pragma once
+#include "mon/patch.h"
+
+namespace mon {
+
+class Lfo {
+public:
+    void start(uint32_t seed) { ph_ = 0.f; rng_ = seed | 1u; a_ = b_ = 0.f; x_ = 0.1f; y_ = 0.f; z_ = 20.f; }
+    float advance(LfoWave w, float hz, float dt);        // -1..1
+private:
+    float rnd();
+    float ph_ = 0.f, a_ = 0.f, b_ = 0.f, x_ = 0.1f, y_ = 0.f, z_ = 20.f;
+    uint32_t rng_ = 1;
+};
+
+class Voice {
+public:
+    void init(const WaveTables* wt, float sr, uint32_t seed);
+    void start(const Patch& p, int note, int vel, float fromPitch, bool glide, bool legato);
+    void release();
+    void kill() { on_ = false; note_ = -1; amp_[0].reset(); amp_[1].reset(); }
+    void render(const Patch& p, float* l, float* r, int n, const struct Controllers& c, float bpm, const float* freeLfo);
+    int note() const { return note_; }
+    bool gate() const { return gate_; }
+    bool active() const { return on_; }
+    float pitch() const { return pitch_; }
+    uint32_t age = 0;
+
+private:
+    UnisonOsc osc_[4];
+    StereoFilter flt_[2];
+    Envelope amp_[2], mod_[2];
+    Lfo lfo_[2];
+    float lfoOut_[2] = {}, lfoRateMod_[2] = {}, lfoGainMod_[2] = {};
+    float ampPrev_[2] = {};
+    float sr_ = 48000.f, pitch_ = 60.f, target_ = 60.f, slope_ = 0.f, vel_ = 0.f;
+    int note_ = -1;
+    uint32_t seed_ = 1;
+    bool gate_ = false, on_ = false;
+};
+
+struct Controllers { float bend = 0.f, modWheel = 0.f, aftertouch = 0.f; };   // -1..1, 0..1, 0..1
+
+class Synth final : NoteSink {
+public:
+    static constexpr int kVoices = 16;
+    static constexpr int kBlock = 32;
+
+    void init(const WaveTables* wt, float sampleRate);
+    void setPatch(const Patch& p);
+    void setTempo(float bpm) { bpm_ = bpm; arp_.setTempo(bpm); }
+    void noteOn(int note, int vel);
+    void noteOff(int note);
+    void render(float* l, float* r, int frames);         // nadpisuje bufory
+    Controllers controllers;
+
+private:
+    void noteOn(uint32_t f, uint8_t n, uint8_t v) override;   // zdarzenia z arpeggiatora
+    void noteOff(uint32_t f, uint8_t n) override;
+    void playOn(int note, int vel);
+    void playOff(int note);
+    void renderVoices(float* l, float* r, int n);
+
+    struct Ev { uint16_t frame; uint8_t note, vel; bool on; };
+    Ev ev_[64]; int evCount_ = 0;
+    Patch p_;
+    Arpeggiator arp_;
+    Voice v_[kVoices];
+    Lfo freeLfo_[2];
+    int stack_[16] = {}; int stackVel_[16] = {}; int stackN_ = 0;
+    float sr_ = 48000.f, bpm_ = 120.f, lastPitch_ = -1.f;
+    uint32_t clock_ = 0;
+};
+
+} // namespace mon

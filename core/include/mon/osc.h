@@ -35,8 +35,8 @@ private:
 struct OscParams {
     Wave    wave        = Wave::Saw;
     uint8_t voices      = 1;      // 0 = wylaczony, 1..8
-    float   detuneCents = 0.f;    // odstrojenie skrajnych glosow (+/-)
-    float   stereo      = 1.f;    // 0..1 szerokosc unisono
+    float   detune      = 0.f;    // 0..1, prawo szescienne (zmierzone)
+    float   stereo      = 1.f;    // 0..1; przy 1 glosy sa skrajnie w lewo i w prawo
     float   pan         = 0.f;    // -1..1
     float   level       = 1.f;
     float   phase       = 0.f;    // 0..1
@@ -52,10 +52,12 @@ public:
     void setParams(const OscParams& p);
     void noteOn();                                 // fazy: retrig albo losowe
     void setFrequency(float hz);                   // raz na blok
+    void setLevelPan(float level, float pan);      // modulacja glosnosci i panoramy
     void render(float* left, float* right, int frames);  // DODAJE do buforow
 
 private:
     void updateIncrements();
+    void updateGains();
 
     const WaveTables* wt_ = nullptr;
     OscParams p_;

@@ -46,7 +46,7 @@ template <class F> float measure(F&& f) {
 void clear() { for (int i = 0; i < kBlock; ++i) s_l[i] = s_r[i] = 0.f; }
 
 void setVoices(UnisonOsc& o, int v, float hz) {
-    OscParams p; p.voices = uint8_t(v); p.detuneCents = 15.f;
+    OscParams p; p.voices = uint8_t(v); p.detune = 0.4f;
     o.setParams(p); o.setFrequency(hz); o.noteOn();
 }
 } // namespace

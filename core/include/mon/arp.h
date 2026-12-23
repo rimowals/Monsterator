@@ -30,8 +30,9 @@ struct ArpParams {
     uint8_t octaves   = 1;      // 1..4
     uint8_t wrap      = 0;      // 0 = wylaczone; N = po N nutach wzor zaczyna sie od nowa
     float   rateBeats = 0.25f;  // dlugosc kroku w cwiercnutach (1/16 = 0.25)
+    float   rateSeconds = 0.f;  // >0: czas kroku niezalezny od tempa (Sync wylaczony)
     float   gate      = 0.5f;   // 0..1 dlugosci kroku
-    float   swing     = 0.0f;   // 0..0.5, opoznienie co drugiego kroku (ulamek kroku)
+    float   swing     = 0.0f;   // opoznienie co drugiego kroku (ulamek kroku); oryginal: procent / 300
     uint8_t steps     = 16;     // 1..16
     VelocitySource velSource = VelocitySource::Key;
     bool    hold      = false;  // latch: gra dalej po puszczeniu klawiszy
@@ -74,7 +75,7 @@ private:
     struct Held { uint8_t note, vel; };
     struct Off  { double t; uint8_t note; };
 
-    double stepLength() const { return double(sr_) * 60.0 / double(bpm_) * double(p_.rateBeats); }
+    double stepLength() const { return p_.rateSeconds > 0.f ? double(sr_) * double(p_.rateSeconds) : double(sr_) * 60.0 / double(bpm_) * double(p_.rateBeats); }
     void rebuild();
     void tick(double t, uint32_t frame, NoteSink& out);
     void emitNote(double t, uint32_t frame, int note, uint8_t vel, double dur, NoteSink& out);

@@ -42,8 +42,10 @@ ctest --test-dir build -C Release
 - [x] `fxbinfo.py`: odczyt kontenera FXP/FXB, porównywanie presetów
 - [x] Odczyt banku i statystyka brzmień: `tools/bankdump.py`
 - [x] Mapa parametrów (`docs/PARAMETERS.md`); podgląd brzmienia: `bankdump.py ... --show NR`
-- [ ] Skale fizyczne (Hz, ms): próbki z `tools/render_reference.py`, uruchamianego na Windows z zainstalowanym Sylenth1
-- [x] Oscylator unisono i filtr 12/24 dB w `core/`, demo WAV: `host/render_demo.cpp`
+- [x] Skale fizyczne zmierzone na próbkach (`tools/render_reference.py`), porównanie: `tools/compare_reference.py`
+- [x] Oscylator unisono i filtr 12/24 dB w `core/`, render z linii poleceń: `host/monrender.cpp`
 - [ ] Pomiar na płytce: program gotowy w `firmware/bench/`, czeka na uruchomienie
-- [ ] Pełny głos (obwiednie, LFO, modulacje), efekty, symulator w `host/`
+- [x] Pełny głos: obwiednie, LFO, modulacje, mono legato, portamento; bank gra: `tools/render_bank.py`
+- [ ] Efekty: distortion, phaser, chorus, EQ, delay, reverb, kompresor
+- [ ] Symulator na żywo w `host/` (audio + MIDI)
 - [ ] Firmware: I2S/WM8904, MIDI IN, ekran 800×480

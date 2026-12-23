@@ -73,18 +73,28 @@ int main() {
         auto a = make(ArpMode::Up, {60, 64, 67}, 2); a.params().wrap = 4; Rec r; run(a, r, kStep * 8);
         CHECK(first(r.ons(), 8) == (std::vector<int>{60, 64, 67, 72, 60, 64, 67, 72}));
     });
-    test("Pauza w kroku nie zjada nuty", [] {
-        auto a = make(ArpMode::Up, {60, 64, 67}); a.params().pattern[1].velocity = 0; Rec r; run(a, r, kStep * 3);
-        CHECK(first(r.ons(), 2) == (std::vector<int>{60, 64}));
-        auto t = r.onTimes(); CHECK(t.size() >= 2 && t[1] == 2 * kStep);
+    test("Pauza (velocity 0) tylko przy zrodle z kroku, nie zjada nuty", [] {
+        for (auto src : {VelocitySource::Key, VelocitySource::Step}) {
+            auto a = make(ArpMode::Up, {60, 64, 67}); a.params().velSource = src; a.params().pattern[1].velocity = 0;
+            Rec r; run(a, r, kStep * 3);
+            auto t = r.onTimes(); CHECK(t.size() >= 2 && t[1] == (src == VelocitySource::Key ? 1u : 2u) * kStep);
+            CHECK(first(r.ons(), 2) == (std::vector<int>{60, 64}));
+        }
     });
-    test("Transpozycja kroku", [] {
-        auto a = make(ArpMode::Up, {60}); a.params().pattern[1].transpose = 12; Rec r; run(a, r, kStep * 3);
-        CHECK(first(r.ons(), 3) == (std::vector<int>{60, 72, 60}));
+    test("Step: ostatni klawisz, transpozycja, oktawa po calym wzorze", [] {
+        auto a = make(ArpMode::Step, {60, 64}, 2); a.params().pattern[1].transpose = 7; Rec r; run(a, r, kStep * 17);
+        auto o = r.ons(); CHECK(o.size() == 17 && o[0] == 64 && o[1] == 71 && o[15] == 64 && o[16] == 76);
+    });
+    test("Up ignoruje hold i transpozycje krokow", [] {
+        auto a = make(ArpMode::Up, {60, 64}); a.params().pattern[1].transpose = 7; a.params().pattern[1].hold = true;
+        Rec r; run(a, r, kStep * 3);
+        CHECK(first(r.ons(), 3) == (std::vector<int>{60, 64, 60}));
+        for (auto& e : r.ev) if (!e.on && e.note == 64) { CHECK(e.t == kStep + kStep / 2); break; }
     });
     test("Hold w kroku: wlasna nuta trwa do nastepnego kroku, z zakladka", [] {
-        auto a = make(ArpMode::Up, {60, 64, 67}); a.params().pattern[1].hold = true; Rec r; run(a, r, kStep * 3);
-        CHECK(first(r.ons(), 3) == (std::vector<int>{60, 64, 67}));
+        auto a = make(ArpMode::Step, {60}); a.params().pattern[1].hold = true; a.params().pattern[1].transpose = 4;
+        Rec r; run(a, r, kStep * 3);
+        CHECK(first(r.ons(), 3) == (std::vector<int>{60, 64, 60}));
         for (auto& e : r.ev) if (!e.on && e.note == 64) { CHECK(e.t == 2 * kStep + 1); break; }
     });
     test("Velocity z kroku", [] {

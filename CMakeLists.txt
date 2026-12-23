@@ -7,7 +7,8 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-add_library(mon_core STATIC core/src/arp.cpp core/src/osc.cpp core/src/filter.cpp)
+add_library(mon_core STATIC core/src/arp.cpp core/src/osc.cpp core/src/filter.cpp
+            core/src/patch.cpp core/src/synth.cpp)
 target_include_directories(mon_core PUBLIC core/include)
 if(MSVC)
   add_compile_definitions(_USE_MATH_DEFINES)
@@ -23,5 +24,5 @@ foreach(t arp dsp)
   add_test(NAME ${t} COMMAND test_${t})
 endforeach()
 
-add_executable(render_demo host/render_demo.cpp)
-target_link_libraries(render_demo PRIVATE mon_core)
+add_executable(monrender host/monrender.cpp)
+target_link_libraries(monrender PRIVATE mon_core)
