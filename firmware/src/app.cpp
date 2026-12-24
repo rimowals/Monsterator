@@ -3,6 +3,7 @@
 #include "audio.h"
 #include "board.h"
 #include "engine.h"
+#include "settings.h"
 #include "main.h"
 #include "ui.h"
 extern "C" {
@@ -134,11 +135,23 @@ extern "C" void app_midi(uint8_t from, uint8_t st, uint8_t a, uint8_t b) {
     }
 }
 
+static uint32_t mainChanged;
+void editMain(int db) {
+    db = db > 0 ? 0 : db < kMainMin - 1 ? kMainMin - 1 : db;
+    if (db == model.mainDb) return;
+    model.mainDb = db;
+    audio_set_main(db < kMainMin ? -99 : db);
+    model.save = Model::Pending; mainChanged = HAL_GetTick();
+}
+
 extern "C" void app_init(void) {
     board_init();                            // LED-y, MIDI, ekran (i PLL3 dla audio)
     board_led(3, true);
     engine::init();
     model.audioOk = audio_init();
+    settings_t set = {};
+    if (settings_load(&set) && set.main_db <= 0 && set.main_db >= kMainMin - 1) model.mainDb = set.main_db;
+    audio_set_main(model.mainDb < kMainMin ? -99 : model.mainDb);
     if (memcmp(kHeader->magic, "MONB", 4) == 0 && kHeader->params == uint32_t(mon::kRawParams) && kHeader->count <= 512u) model.count = int(kHeader->count);
     if (model.count) mon::decodePatch(kRecords[0].raw, kRecords[0].name, model.patch); else initPatch(model.patch);
     engine::load(model.patch);
@@ -153,6 +166,11 @@ extern "C" void app_poll(void) {
     { const uint32_t t = HAL_GetTick(); if (t - loopLast > loopMax) loopMax = t - loopLast; loopLast = t; }
     usb_host_task();
     ui::touch();
+
+    if (model.save == Model::Pending && HAL_GetTick() - mainChanged > 1500u) {     // zapis, gdy palec juz puscil
+        const settings_t set = {int16_t(model.mainDb)};
+        model.save = settings_save(&set) ? Model::Saved : Model::Failed;
+    }
 
     static bool button;
     const bool b = board_button();

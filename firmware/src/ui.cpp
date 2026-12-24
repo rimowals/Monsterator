@@ -188,6 +188,20 @@ void dMidiRow(const Rect& r, int i) {
     if (!e.used) gfx_text(r.x + r.w - 8, r.y + 4, 16, OFF, GFX_RIGHT, 0, "pominięte");
 }
 
+constexpr Rect kMain{624, 62, 176, 146};
+void dMain(const Rect& r, int) {
+    const bool mute = model.mainDb < kMainMin;
+    box(r, PANEL, LINE);
+    gfx_text(r.x + 8, r.y + 6, 16, DIM, GFX_LEFT, 0, "MAIN OUT");
+    if (mute) strcpy(buf, "CISZA"); else snprintf(buf, sizeof buf, "%d dB", model.mainDb);
+    gfx_text(r.x + r.w / 2, r.y + 32, 32, mute ? RED : C_WHITE, GFX_CENTER, 0, buf);
+    const int w = r.w - 24, k = w * (model.mainDb - kMainMin + 1) / (1 - kMainMin);
+    gfx_rect(r.x + 12, r.y + 88, w, 8, LINE); gfx_rect(r.x + 12, r.y + 88, k, 8, AMBER);
+    gfx_rect(r.x + 12 + k - 7, r.y + 76, 14, 32, C_WHITE);
+    const char* t = !model.audioOk ? "Audio: BŁĄD" : !model.count ? "Brak banku" : model.save == Model::Failed ? "nie zapisano" : model.save == Model::Pending ? "..." : "zapisane";
+    gfx_text(r.x + r.w / 2, r.y + 122, 16, !model.audioOk || !model.count || model.save == Model::Failed ? RED : OFF, GFX_CENTER, 0, t);
+}
+
 constexpr Rect kPrev{0, 0, 60, 56}, kName{62, 0, 420, 56}, kNext{484, 0, 60, 56};
 Rect navR(int i)    { return {0, int16_t(64 + i * 80), 70, 74}; }
 Rect paramR(int i)  { return {int16_t(76 + i * 90), 326, 88, 60}; }
@@ -203,13 +217,7 @@ int build(Widget* w) {
     if (model.page == 0) {
         for (int i = 0; i < 4; ++i) add({int16_t(76 + (i % 2) * 180), int16_t(62 + (i / 2) * 74), 176, 72}, dOsc, i);
         for (int i = 0; i < 2; ++i) add({436, int16_t(62 + i * 74), 184, 72}, dFilter, i);
-        add({624, 62, 176, 146}, [](const Rect& r, int) {
-            box(r, PANEL, LINE); gfx_text(r.x + 8, r.y + 6, 16, DIM, GFX_LEFT, 0, "WEJŚCIA");
-            gfx_text(r.x + 8, r.y + 32, 16, model.usbMidi ? GREEN : OFF, GFX_LEFT, 0, model.usbMidi ? "USB MIDI: tak" : "USB MIDI: brak");
-            snprintf(buf, sizeof buf, "nuty: %u", unsigned(model.midiSeen)); gfx_text(r.x + 8, r.y + 56, 16, model.midiSeen ? GREEN : OFF, GFX_LEFT, 0, buf);
-            gfx_text(r.x + 8, r.y + 80, 16, model.audioOk ? GREEN : RED, GFX_LEFT, 0, model.audioOk ? "Audio: OK" : "Audio: BŁĄD");
-            if (!model.count) gfx_text(r.x + 8, r.y + 104, 16, RED, GFX_LEFT, 0, "Brak banku");
-        }, 0);
+        add(kMain, dMain, 0);
         add({76, 210, 724, 70}, dArp, 0);
         for (int i = 0; i < 8; ++i) { add(switchR(i), dSwitch, i); add(paramR(i), dParam, i); }
         add({kKeysX, kKeysY, kWhite * kKeyW, kKeysH}, dKeys, 0);
@@ -228,7 +236,7 @@ uint32_t seen[2][kMaxW]; int seenPage[2] = {-1, -1}; const uint16_t* fbs[2];
 
 struct Finger { bool on; int zone, arg; int x0, y0; float v0; } fingers[BOARD_TOUCH_MAX];
 
-void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klawisz
+void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klawisz, 3 = main out
     Finger& f = fingers[k]; f = {true, 0, 0, x, y, 0.f}; keyDown[k] = -1;
     if (kPrev.in(x, y)) { selectProgram(model.program - 1); return; }
     if (kNext.in(x, y)) { selectProgram(model.program + 1); return; }
@@ -237,6 +245,7 @@ void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klaw
         return;
     }
     if (model.page == 0) {
+        if (kMain.in(x, y)) { f.zone = 3; f.v0 = float(model.mainDb); return; }
         for (int i = 0; i < 8; ++i) {
             if (switchR(i).in(x, y)) { editSwitch(i, !engine::sw(model.patch, i)); return; }
             if (paramR(i).in(x, y)) { f.zone = 1; f.arg = i; f.v0 = engine::param(model.patch, i); return; }
@@ -258,6 +267,8 @@ void move(int k, int x, int y) {
     if (f.zone == 1) {                            // przeciaganie w gore albo w prawo; 250 pikseli = caly zakres
         float v = f.v0 + float((f.y0 - y) + (x - f.x0)) / 250.f;
         editParam(f.arg, v < 0.f ? 0.f : v > 1.f ? 1.f : v);
+    } else if (f.zone == 3) {                     // suwak idzie za palcem, samo dotkniecie nic nie zmienia
+        editMain(int(f.v0 + float(x - f.x0) * float(1 - kMainMin) / float(kMain.w - 24) + 100.5f) - 100);
     } else if (f.zone == 2) {
         const int n = keyAt(x, y);
         if (n != keyDown[k]) {

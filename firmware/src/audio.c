@@ -117,6 +117,14 @@ static int32_t io_read(uint16_t addr, uint16_t reg, uint8_t *data, uint16_t len)
 
 static WM8904_Object_t codec;
 
+void audio_set_main(int db)
+{
+    uint16_t v = db < -57 ? 0x100u : (uint16_t)((db > 0 ? 0 : db) + 57);      /* 1 dB na krok, bit 8 = wyciszenie */
+    (void)wm8904_write_reg(&codec.Ctx, WM8904_ANALOG_OUTPUT1_LEFT, &v, 2u);
+    v |= 0x80u;                                                               /* oba kanaly zmieniaja sie naraz */
+    (void)wm8904_write_reg(&codec.Ctx, WM8904_ANALOG_OUTPUT1_RIGHT, &v, 2u);
+}
+
 bool audio_init(void)
 {
     i2s_start();                      /* MCLK must run for the codec's DC servo */
@@ -135,7 +143,7 @@ bool audio_init(void)
         .OutputDevice = WM8904_OUT_HEADPHONE,
         .Frequency    = WM8904_FREQUENCY_48K,
         .Resolution   = WM8904_RESOLUTION_16B,
-        .Volume       = 80u,
+        .Volume       = 20u,          /* cicho, dopoki audio_set_main() nie ustawi zapisanej */
     };
     if (WM8904_Init(&codec, &init) != WM8904_OK) {
         return false;

@@ -43,6 +43,7 @@ po naciśnięciu i nie rozjeżdża się z zegarem. Zegar bierze z jednego urząd
 | `src/engine.cpp` | kolejka zdarzeń, render w PendSV, pomiar obciążenia, automatyczny limit głosów |
 | `src/app.cpp` | start, bank, MIDI, pętla główna |
 | `src/ui.cpp` | ekrany PLAY, BANK, INFO |
+| `src/settings.c` | głośność MAIN OUT w ostatnim sektorze wewnętrznej flash (0x0800E000, Boot go nie używa) |
 | `src/audio.c`, `board.c`, `usb_host.c`, `port/` | sterowniki z SeqH7 |
 | `vendor/` | HAL i CMSIS (ST, ARM), TinyUSB z poprawką w `hcd_dwc2.c` (szukaj „Monsterator”) |
 

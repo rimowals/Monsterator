@@ -14,6 +14,7 @@ struct Model {                       // stan petli glownej, pokazywany na ekrani
     engine::Stats stats{}; float usbLoad = 0.f;
     int octave = 48;                 // najnizsza nuta klawiatury ekranowej
     int page = 0, bankPage = 0;
+    int mainDb = -20; enum Save : uint8_t { Saved, Pending, Failed } save = Saved;
 };
 extern Model model;
 
@@ -30,3 +31,5 @@ void selectProgram(int n);
 const char* programName(int n);
 void editParam(int i, float v);
 void editSwitch(int i, bool on);
+constexpr int kMainMin = -50;        // ponizej: cisza
+void editMain(int db);
