@@ -51,6 +51,10 @@ INIT zaczyna od pustego brzmienia: jedna piła, otwarty filtr, bez efektów.
 i następne. Bank fabryczny się nie zmienia. Nowy plik zastępuje stary dopiero po sprawdzeniu odczytem. Brzmienia
 wczytują się po włożeniu karty. Wolne miejsce na ekranie BANK > USER też otwiera zapis.
 
+**Ulubione:** gwiazdka obok nazwy brzmienia albo na liście BANK dodaje i usuwa. TYLKO ULUBIONE na PLAY sprawia, że
+strzałki (także z MIDI) chodzą tylko po ulubionych, wszędzie poza ekranem BANK, gdzie idą po kolei. Ulubione i ten
+przełącznik są zapisane w pamięci płytki.
+
 **LEARN** (ekrany PLAY, ARP i EDIT): dotknij pola, rusz gałką albo naciśnij pad, dotknij następnego pola; LEARN kończy
 i zapisuje mapę w pamięci płytki. Dwa dotknięcia tego samego pola usuwają przypisanie. Na EDIT zakładki,
 oscylatory, obwiednie, LFO i efekty przełącza się w trakcie nauki normalnie. Przypisania są wspólne dla wszystkich brzmień.
@@ -66,7 +70,7 @@ na wartość 64 i większą, więc guzik CC ustaw jako chwilowy (momentary).
 | `src/engine.cpp` | kolejka zdarzeń, render w PendSV, pomiar obciążenia, automatyczny limit głosów |
 | `src/app.cpp` | start, bank, MIDI, pętla główna |
 | `src/ui.cpp` | ekrany PLAY, EDIT, ARP, BANK, SAVE, INFO, MIDI |
-| `src/settings.c` | wewnętrzna flash: głośność MAIN OUT (0x0800E000) i mapa MIDI (0x0800A000–0x0800DFFF); Boot kończy się wcześniej |
+| `src/settings.c` | wewnętrzna flash: głośność MAIN OUT (0x0800E000), mapa MIDI i ulubione (0x0800A000–0x0800DFFF); Boot kończy się wcześniej |
 | `src/user_bank.cpp`, `midi_map.cpp` | własne brzmienia na karcie SD, przypisania MIDI learn |
 | `src/audio.c`, `board.c`, `usb_host.c`, `port/` | sterowniki z SeqH7 |
 | `vendor/` | HAL i CMSIS (ST, ARM), FatFs, TinyUSB z poprawką w `hcd_dwc2.c` (szukaj „Monsterator”) |

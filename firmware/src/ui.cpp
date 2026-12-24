@@ -38,9 +38,34 @@ void dNav(const Rect& r, int i) {
     box(r, on ? 0x2987 : BG, on ? DIM : LINE); label(r, kNav[i].name, 16, kNav[i].page < 0 ? RED : on ? C_WHITE : DIM);
 }
 bool learnBox(const Rect& r, int t, const char* shown = nullptr);
-void dArrow(const Rect& r, int i) { if (learnBox(r, i < 0 ? midimap::Prev : midimap::Next)) return; box(r, PANEL, LINE); label(r, i < 0 ? "<" : ">", 32, TEXT); }
+// Gwiazdka 22 x 22: srodek (x, y).
+void star(int x, int y, bool full, uint16_t c) {
+    constexpr int N = 22; static uint32_t row[N], edge[N]; static bool ready;
+    if (!ready) {
+        float px[10], py[10];
+        for (int i = 0; i < 10; ++i) { const float a = 0.6283185f * float(i), q = i & 1 ? 4.6f : 11.f; px[i] = 10.5f + q * std::sin(a); py[i] = 11.5f - q * std::cos(a); }
+        for (int v = 0; v < N; ++v) for (int u = 0; u < N; ++u) {
+            bool in = false;
+            for (int i = 0, j = 9; i < 10; j = i++) if ((py[i] > float(v)) != (py[j] > float(v)) && float(u) < (px[j] - px[i]) * (float(v) - py[i]) / (py[j] - py[i]) + px[i]) in = !in;
+            if (in) row[v] |= 1u << u;
+        }
+        for (int v = 0; v < N; ++v) { const uint32_t up = v ? row[v - 1] : 0, dn = v < N - 1 ? row[v + 1] : 0; edge[v] = row[v] & ~(row[v] << 1 & row[v] >> 1 & up & dn); }
+        ready = true;
+    }
+    for (int v = 0; v < N; ++v) for (int u = 0; u < N;) {
+        const uint32_t m = (full ? row[v] : edge[v]) >> u;
+        if (!(m & 1u)) { ++u; continue; }
+        int w = 0; while (m >> w & 1u) ++w;
+        gfx_rect(x - N / 2 + u, y - N / 2 + v, w, 1, c); u += w;
+    }
+}
+void dStar(const Rect& r, int) {
+    gfx_rect(r.x, r.y, r.w, r.h, PANEL);
+    if (model.program >= 0) star(r.x + r.w / 2, r.y + r.h / 2, isFavorite(model.program), isFavorite(model.program) ? YELLOW : DIM);
+}
+void dArrow(const Rect& r, int i) { if (learnBox(r, i < 0 ? midimap::Prev : midimap::Next)) return; box(r, PANEL, LINE); label(r, i < 0 ? "<" : ">", 32, model.favOnly && model.page != kPageBank ? YELLOW : TEXT); }
 const char* const kTarget[midimap::Count] = {"CUTOFF", "RESO", "ATTACK", "DECAY", "RELEASE", "LFO1", "DELAY", "REVERB", "ARP", "DIST", "PHASER", "CHORUS", "EQ", "DELAY ON", "REVERB ON", "COMP",
-    "TIME", "GATE", "OCTAVE", "WRAP", "SWING", "VELO", "STEPS", "TRANSP", "MAIN OUT", "POPRZ.", "NAST.", "HOLD"};
+    "TIME", "GATE", "OCTAVE", "WRAP", "SWING", "VELO", "STEPS", "TRANSP", "MAIN OUT", "POPRZ.", "NAST.", "HOLD", "ULUBIONE"};
 void targetName(int t, char* out, size_t size, bool full);     // full: takze czesc brzmienia, np. "OSC A1 DETUNE"
 void dName(const Rect& r, int) {
     gfx_rect(r.x, r.y, r.w, r.h, model.learn ? 0x1A2B : PANEL);
@@ -58,8 +83,8 @@ void dName(const Rect& r, int) {
     gfx_text(r.x + 8, r.y + 4, 16, DIM, GFX_LEFT, 0, buf);
     if (model.edited) gfx_text(r.x + 128, r.y + 4, 16, YELLOW, GFX_LEFT, 0, "ZMIENIONE");
     if (model.patch.mono) gfx_text(r.x + 72, r.y + 4, 16, AMBER, GFX_LEFT, 0, "MONO");
-    const bool big = strlen(model.patch.name) <= 23;
-    gfx_text(r.x + 8, r.y + (big ? 24 : 30), big ? 24 : 16, C_WHITE, GFX_LEFT, 35, model.patch.name);
+    const bool big = strlen(model.patch.name) <= 20;
+    gfx_text(r.x + 8, r.y + (big ? 24 : 30), big ? 24 : 16, C_WHITE, GFX_LEFT, 30, model.patch.name);
 }
 void dSave(const Rect& r, int) { box(r, model.edited ? 0x39A2 : PANEL, model.edited ? YELLOW : LINE); label(r, "SAVE", 16, model.edited ? YELLOW : TEXT); }
 void dLearnBtn(const Rect& r, int) { box(r, model.learn ? CYAN : PANEL, model.learn ? CYAN : LINE); label(r, "LEARN", 16, model.learn ? BG : TEXT); }
@@ -166,9 +191,11 @@ void dRow(const Rect& r, int i) {
     const int n = rowProgram(i);
     if (n < 0 || (n < kUserBase && !programUsed(n))) { gfx_rect(r.x, r.y, r.w, r.h, BG); return; }
     const bool on = n == model.program, full = programUsed(n);
-    box(r, on ? DARKA : full ? PANEL : BG, on ? AMBER : LINE);
-    programCode(n, buf); gfx_text(r.x + 8, r.y + (r.h - 16) / 2, 16, DIM, GFX_LEFT, 0, buf);
-    gfx_text(r.x + 60, r.y + (r.h - 16) / 2, 16, !full ? OFF : on ? C_WHITE : TEXT, GFX_LEFT, 35, full ? programName(n) : "wolne");
+    box(r, on ? AMBER : full ? PANEL : BG, on ? C_WHITE : LINE);                 // wybrane: pelne wypelnienie, ciemny tekst
+    const int y = r.y + (r.h - 16) / 2;
+    programCode(n, buf); gfx_text(r.x + 8, y, 16, on ? BG : DIM, GFX_LEFT, 0, buf);
+    gfx_text(r.x + 60, y, 16, on ? BG : full ? TEXT : OFF, GFX_LEFT, 31, full ? programName(n) : "wolne");
+    if (full) { const bool f = isFavorite(n); star(r.x + r.w - 22, r.y + r.h / 2, f, on ? BG : f ? YELLOW : LINE); }
 }
 void dBank(const Rect& r, int i) {
     static const char* const t[7] = {"A", "B", "C", "D", "USER", "PREV", "NEXT"};
@@ -233,19 +260,20 @@ void dMidiRow(const Rect& r, int i) {
     if (!e.used) gfx_text(r.x + r.w - 8, r.y + 4, 16, OFF, GFX_RIGHT, 0, "pominięte");
 }
 
-constexpr Rect kMain{624, 62, 176, 146};
+constexpr Rect kMain{624, 62, 176, 96}, kFavOnly{624, 162, 176, 46};
 void dMain(const Rect& r, int) {
     if (learnBox(r, midimap::MainOut)) return;
     const bool mute = model.mainDb < kMainMin;
     box(r, PANEL, LINE);
-    gfx_text(r.x + 8, r.y + 6, 16, DIM, GFX_LEFT, 0, "MAIN OUT");
+    gfx_text(r.x + 8, r.y + 5, 16, DIM, GFX_LEFT, 0, "MAIN OUT");
+    const bool bad = !model.audioOk || !model.count || model.save == Model::Failed;
+    const char* t = !model.audioOk ? "BŁĄD AUDIO" : !model.count ? "BRAK BANKU" : model.save == Model::Failed ? "BŁĄD" : model.save == Model::Pending ? "..." : "";
+    gfx_text(r.x + r.w - 8, r.y + 5, 16, bad ? RED : DIM, GFX_RIGHT, 0, t);
     if (mute) strcpy(buf, "CISZA"); else snprintf(buf, sizeof buf, "%d dB", model.mainDb);
-    gfx_text(r.x + r.w / 2, r.y + 32, 32, mute ? RED : C_WHITE, GFX_CENTER, 0, buf);
+    gfx_text(r.x + r.w / 2, r.y + 24, 32, mute ? RED : C_WHITE, GFX_CENTER, 0, buf);
     const int w = r.w - 24, k = w * (model.mainDb - kMainMin + 1) / (1 - kMainMin);
-    gfx_rect(r.x + 12, r.y + 88, w, 8, LINE); gfx_rect(r.x + 12, r.y + 88, k, 8, AMBER);
-    gfx_rect(r.x + 12 + k - 7, r.y + 76, 14, 32, C_WHITE);
-    const char* t = !model.audioOk ? "Audio: BŁĄD" : !model.count ? "Brak banku" : model.save == Model::Failed ? "nie zapisano" : model.save == Model::Pending ? "..." : "zapisane";
-    gfx_text(r.x + r.w / 2, r.y + 122, 16, !model.audioOk || !model.count || model.save == Model::Failed ? RED : OFF, GFX_CENTER, 0, t);
+    gfx_rect(r.x + 12, r.y + 72, w, 8, LINE); gfx_rect(r.x + 12, r.y + 72, k, 8, AMBER);
+    gfx_rect(r.x + 12 + k - 7, r.y + 62, 14, 28, C_WHITE);
 }
 
 // ---- ARP ----
@@ -258,6 +286,14 @@ bool usesPattern() { return model.patch.arp.mode == mon::ArpMode::Step || model.
 bool usesStepVel() { return model.patch.arp.velSource >= mon::VelocitySource::Step; }
 void button(const Rect& r, const char* t, bool on, uint16_t c, uint16_t dark) { box(r, on ? dark : BG, on ? c : LINE); label(r, t, 16, on ? c : DIM); }
 void dMode(const Rect& r, int i) { button(r, kMode[i], int(model.patch.arp.mode) == i, AMBER, DARKA); }
+void dFavOnly(const Rect& r, int) {
+    if (learnBox(r, midimap::FavOnly)) return;
+    const bool on = model.favOnly; const int n = favorites();
+    box(r, on ? 0x39A2 : PANEL, on ? YELLOW : LINE); star(r.x + 22, r.y + r.h / 2, on, on ? YELLOW : DIM);
+    gfx_text(r.x + 42, r.y + 6, 16, on ? YELLOW : TEXT, GFX_LEFT, 0, "TYLKO ULUBIONE");
+    if (n) snprintf(buf, sizeof buf, "wybrane: %d", n); else strcpy(buf, "nic nie wybrano");
+    gfx_text(r.x + 42, r.y + 24, 16, DIM, GFX_LEFT, 0, buf);
+}
 void dArpOn(const Rect& r, int) { if (learnBox(r, midimap::Switches + engine::SwArp)) return; button(r, model.patch.arpOn ? "ARP ON" : "ARP OFF", model.patch.arpOn, GREEN, DARKG); }
 void dLatch(const Rect& r, int) { if (learnBox(r, midimap::Latch)) return; button(r, "HOLD", model.patch.arp.hold, CYAN, 0x1A2B); }
 void dRestore(const Rect& r, int) { box(r, PANEL, LINE); label(r, "PRZYWRÓĆ Z BANKU", 16, TEXT); }
@@ -666,7 +702,7 @@ template <class A> void buildEdit(A add) {
 // ---- MIDI learn: pole pod palcem ----
 int learnTarget(int x, int y);
 
-constexpr Rect kPrev{0, 0, 60, 56}, kName{62, 0, 296, 56}, kSave{360, 0, 60, 56}, kLearn{422, 0, 60, 56}, kNext{484, 0, 60, 56};
+constexpr Rect kPrev{0, 0, 60, 56}, kName{62, 0, 296, 56}, kNameShort{62, 0, 252, 56}, kStar{314, 0, 44, 56}, kSave{360, 0, 60, 56}, kLearn{422, 0, 60, 56}, kNext{484, 0, 60, 56};
 Rect navR(int i)    { return {0, int16_t(64 + i * 60), 70, 56}; }
 Rect oscR(int i)    { return {int16_t(76 + (i % 2) * 180), int16_t(62 + (i / 2) * 74), 176, 72}; }
 Rect filterR(int i) { return {436, int16_t(62 + i * 74), 184, 72}; }
@@ -678,12 +714,13 @@ Rect bankR(int i)   { return {int16_t(76 + i * 104), 62, 100, 44}; }
 int build(Widget* w) {
     int n = 0;
     auto add = [&](Rect r, Draw d, int a) { w[n++] = {r, d, a}; };
-    add(kPrev, dArrow, -1); add(kName, dName, 0); add(kSave, dSave, 0); add(kLearn, dLearnBtn, 0); add(kNext, dArrow, 1); add({548, 0, 110, 56}, dTempo, 0); add({662, 0, 138, 56}, dCpu, 0);
+    add(kPrev, dArrow, -1); if (model.learn) add(kName, dName, 0); else { add(kNameShort, dName, 0); add(kStar, dStar, 0); }
+    add(kSave, dSave, 0); add(kLearn, dLearnBtn, 0); add(kNext, dArrow, 1); add({548, 0, 110, 56}, dTempo, 0); add({662, 0, 138, 56}, dCpu, 0);
     for (int i = 0; i < kNavs; ++i) add(navR(i), dNav, i);
     if (model.page == 0) {
         for (int i = 0; i < 4; ++i) add(oscR(i), dOsc, i);
         for (int i = 0; i < 2; ++i) add(filterR(i), dFilter, i);
-        add(kMain, dMain, 0);
+        add(kMain, dMain, 0); add(kFavOnly, dFavOnly, 0);
         add({76, 210, 724, 70}, dArp, 0);
         for (int i = 0; i < 8; ++i) { add(switchR(i), dSwitch, i); add(paramR(i), dParam, i); }
         add({kKeysX, kKeysY, kWhite * kKeyW, kKeysH}, dKeys, 0);
@@ -729,6 +766,7 @@ int learnTarget(int x, int y) {
     if (model.page == kPagePlay) {
         for (int i = 0; i < 8; ++i) { if (switchR(i).in(x, y)) return Switches + i; if (paramR(i).in(x, y)) return Params + i; }
         if (kMain.in(x, y)) return MainOut;
+        if (kFavOnly.in(x, y)) return FavOnly;
     } else if (model.page == kPageArp) {
         for (int i = 0; i < 8; ++i) if (knobR(i).in(x, y)) return ArpKnobs + i;
         if (kArpOn.in(x, y)) return Switches + engine::SwArp;
@@ -796,11 +834,12 @@ void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klaw
         }
     }
     if (model.page == kPageSave && y < 60) return;       // podczas zapisu brzmienie sie nie zmienia
+    if (kStar.in(x, y)) { toggleFavorite(model.program); return; }
     if (kSave.in(x, y)) { openSave(-1); return; }
     if (kPrev.in(x, y)) { stepProgram(-1); return; }
     if (kNext.in(x, y)) { stepProgram(1); return; }
     for (int i = 0; i < kNavs; ++i) if (navR(i).in(x, y)) {
-        if (kNav[i].page < 0) engine::push(Ev::Panic); else { model.page = kNav[i].page; if (model.page == kPageBank) model.bankPage = pageOf(model.program); }
+        if (kNav[i].page < 0) engine::push(Ev::Panic); else { { model.page = kNav[i].page; if (model.page == kPageBank && model.program >= 0) model.bankPage = pageOf(model.program); } }
         return;
     }
     if (model.page == kPageSave) { saveDown(x, y); return; }
@@ -809,6 +848,7 @@ void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klaw
         for (int i = 0; i < 4; ++i) if (oscR(i).in(x, y)) { model.page = kPageEdit; model.editTab = kTabOsc; model.editOsc = i; return; }
         for (int i = 0; i < 2; ++i) if (filterR(i).in(x, y)) { model.page = kPageEdit; model.editTab = kTabFilter; return; }
         if (y >= 210 && y < 280 && x >= 76) { model.page = kPageArp; return; }      // dotkniecie panelu arpeggiatora
+        if (kFavOnly.in(x, y)) { setFavOnly(!model.favOnly); return; }
         if (kMain.in(x, y)) { f.zone = 3; f.v0 = float(model.mainDb); return; }
         for (int i = 0; i < 8; ++i) {
             if (switchR(i).in(x, y)) { editSwitch(i, !engine::sw(model.patch, i)); return; }
@@ -833,7 +873,8 @@ void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klaw
         }
         for (int i = 0; i < kPerPage; ++i) if (rowR(i).in(x, y)) {
             const int n = rowProgram(i);
-            if (programUsed(n)) selectProgram(n); else if (n >= kUserBase) openSave(n - kUserBase);    // wolne miejsce: zapisz tu
+            if (programUsed(n) && x >= rowR(i).x + rowR(i).w - 46) toggleFavorite(n);
+            else if (programUsed(n)) selectProgram(n); else if (n >= kUserBase) openSave(n - kUserBase);    // wolne miejsce: zapisz tu
             return;
         }
     }
@@ -912,12 +953,16 @@ void touch() {
 }
 
 void draw() {
+    // BANK zawsze otwiera sie na stronie grajacego brzmienia i idzie za nim. PREV/NEXT przegladaja, nie zmieniajac brzmienia.
+    static int lastPage = -1, lastProgram = -1;
+    if (model.page == kPageBank && model.program >= 0 && (lastPage != kPageBank || lastProgram != model.program)) model.bankPage = pageOf(model.program);
+    lastPage = model.page; lastProgram = model.program;
     uint16_t* fb = board_fb();
     if (!fb) return;
     int s = fbs[0] == fb ? 0 : fbs[1] == fb ? 1 : !fbs[0] ? 0 : 1;
     if (fbs[s] != fb) { fbs[s] = fb; seenPage[s] = -1; }
     bool any = false;
-    const int key = model.page != kPageEdit ? model.page : 100 + model.editTab * 2 + (model.editTab == kTabEnv && model.editEnv >= 2) + (model.editTab == kTabFx ? 100 + model.editFx : 0);
+    const int key = (model.learn ? 1000 : 0) + (model.page != kPageEdit ? model.page : 100 + model.editTab * 2 + (model.editTab == kTabEnv && model.editEnv >= 2) + (model.editTab == kTabFx ? 100 + model.editFx : 0));
     if (seenPage[s] != key) {
         gfx_begin(fb, 0, 0, 800, 480); gfx_rect(0, 0, 800, 480, BG);
         for (uint32_t& h : seen[s]) h = 0;

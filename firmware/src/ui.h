@@ -23,7 +23,7 @@ struct Model {                       // stan petli glownej, pokazywany na ekrani
     bool edited = false;             // brzmienie zmienione od wczytania
     int editTab = 0, editOsc = 0, editEnv = 0, editLfo = 0, editFx = 0; bool initAsk = false;      // ekran EDIT
     int octave = 48;                 // najnizsza nuta klawiatury ekranowej
-    int page = 0, bankPage = 0;
+    int page = 0, bankPage = 0; volatile bool favOnly = false;      // strzalki tylko po ulubionych (poza BANK)
     int mainDb = -20; enum Save : uint8_t { Saved, Pending, Failed } save = Saved;
 };
 extern Model model;
@@ -44,6 +44,10 @@ uint32_t nowMs();
 // Dzialania dostarczane przez app.cpp
 void selectProgram(int n);
 void stepProgram(int d);              // nastepne lub poprzednie zajete
+bool isFavorite(int n);
+void toggleFavorite(int n);
+int  favorites();                     // ile da sie teraz wybrac
+void setFavOnly(bool on);
 bool programUsed(int n);
 void programCode(int n, char* out);   // "A 001" .. "U 128"
 void openSave(int slot);              // -1: zaproponuj miejsce

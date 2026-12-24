@@ -4,7 +4,7 @@
 
 namespace midimap {
 // 0..7 pokretla PLAY, 8..15 przelaczniki, 16..23 pokretla ARP, dalej:
-enum Target : int { Params = 0, Switches = 8, ArpKnobs = 16, MainOut = 24, Prev, Next, Latch, Count, Raw = 32, Total = Raw + 256 };
+enum Target : int { Params = 0, Switches = 8, ArpKnobs = 16, MainOut = 24, Prev, Next, Latch, FavOnly, Count, Raw = 32, Total = Raw + 256 };
 // Raw + numer: dowolna wartosc brzmienia z ekranu EDIT. Pola obecne tez na PLAY maja jedno wspolne przypisanie.
 int  ofRaw(int raw);
 bool rawToggle(int raw);                                 // wlacz/wylacz

@@ -27,6 +27,8 @@ volatile uint32_t notes, offs;
 struct Edit { volatile bool dirty; volatile float v; };
 Edit arpEdits[engine::ArpKnobs];             // nanoKONTROL na ekranie ARP
 Edit edits[engine::ParamCount];              // zmiany z MIDI do pokazania na ekranie
+volatile uint32_t favs[kPrograms / 32];       // ulubione, bit na program
+uint32_t favChanged; bool favDirty;
 volatile int wantedSteps;                    // zmiana brzmienia ze strzalek, galek i enkoderow
 volatile uint8_t rawMidi[256]; volatile bool rawDirty[256], rawAny;   // galki MIDI przypisane do pol EDIT
 volatile uint8_t uiButtons[midimap::Total]; volatile bool uiAny;  // nacisniecia z MIDI learn, wykonuje petla glowna
@@ -77,9 +79,23 @@ static void programRaw(int n, float* raw) {
     else engine::rawFromBank(kRecords[n].raw, raw);
 }
 void selectProgram(int n) { if (programUsed(n)) wanted = n; }
+bool isFavorite(int n) { return n >= 0 && n < kPrograms && (favs[n / 32] >> (n % 32) & 1u); }
+void toggleFavorite(int n) { if (n < 0 || n >= kPrograms) return; favs[n / 32] = favs[n / 32] ^ 1u << (n % 32); favDirty = true; favChanged = HAL_GetTick(); }
+int favorites() { int c = 0; for (int i = 0; i < kPrograms; ++i) if (!favs[i / 32]) i |= 31; else c += isFavorite(i) && programUsed(i); return c; }
+void setFavOnly(bool on) { model.favOnly = on; favDirty = true; favChanged = HAL_GetTick(); }
 void stepProgram(int d) {
-    int n = wanted >= 0 ? wanted : model.program;
-    for (int i = 0; i < kPrograms; ++i) { n = (n + d + kPrograms) % kPrograms; if (programUsed(n)) { wanted = n; return; } }
+    const int from = wanted >= 0 ? wanted : model.program;
+    // Na ekranie BANK strzalki ida po liscie, wszedzie indziej moga skakac po ulubionych. Bez ulubionych: po wszystkich.
+    for (int only = model.favOnly && model.page != kPageBank ? 1 : 0; only >= 0; --only) {
+        int n = from; bool any = false;
+        for (int i = 0; i < kPrograms; ++i) {
+            n = (n + d + kPrograms) % kPrograms;
+            if (!programUsed(n) || (only && !isFavorite(n))) continue;
+            if (n == from) { any = true; continue; }                      // jedyne ulubione juz gra
+            wanted = n; return;
+        }
+        if (any) return;
+    }
 }
 void editParam(int i, float v) { model.edited = true; engine::rawParam(model.raw, i, v); engine::setParam(model.patch, i, v); engine::push(Ev::Param, uint8_t(i), v); }
 void editRaw(int i, float v) { model.edited = true; model.raw[i] = v; (void)mon::setRaw(model.patch, i, v); engine::push(Ev::Raw, uint8_t(i), v);
@@ -105,15 +121,19 @@ void savePatch() {
     memset(model.patch.name, 0, sizeof model.patch.name); strcpy(model.patch.name, model.saveName);
     model.edited = false; model.confirm = false; model.page = kPagePlay;
 }
+// Mapa MIDI i ulubione: jeden zapis w pamieci plytki, tylko gdy cos sie zmienilo.
+static bool saveMap() {
+    static_assert(SETTINGS_MAP >= midimap::Total + kPrograms / 32 + 1, "za maly zapis");
+    static uint32_t m[SETTINGS_MAP], old[SETTINGS_MAP];
+    memset(m, 0, sizeof m); memset(old, 0, sizeof old);
+    for (int i = 0; i < midimap::Total; ++i) m[i] = midimap::map[i];
+    for (int i = 0; i < kPrograms / 32; ++i) m[midimap::Total + i] = favs[i];
+    m[midimap::Total + kPrograms / 32] = model.favOnly;
+    const bool had = settings_load_map(old);
+    return (had && memcmp(m, old, sizeof m) == 0) || settings_save_map(m);
+}
 void setLearn(bool on) {
-    if (model.learn && !on) {                                             // koniec: zapis mapy w pamieci plytki
-        static_assert(SETTINGS_MAP == midimap::Total, "rozmiar mapy MIDI");
-        static uint32_t m[SETTINGS_MAP], old[SETTINGS_MAP];
-        memset(old, 0, sizeof old);
-        for (int i = 0; i < midimap::Total; ++i) m[i] = midimap::map[i];
-        const bool had = settings_load_map(old);
-        if (!had || memcmp(m, old, sizeof m) != 0) (void)settings_save_map(m);
-    }
+    if (model.learn && !on && saveMap()) favDirty = false;
     model.learnSel = -1; model.learnDone = false; model.learn = on;
 }
 
@@ -273,7 +293,11 @@ extern "C" void app_init(void) {
     if (memcmp(kHeader->magic, "MONB", 4) == 0 && kHeader->params == uint32_t(mon::kRawParams) && kHeader->count <= 512u) model.count = int(kHeader->count);
     programRaw(0, model.raw); engine::decode(model.raw, model.count ? programName(0) : "INIT Supersaw", model.patch);
     static uint32_t map[SETTINGS_MAP];
-    if (settings_load_map(map)) for (int i = 0; i < midimap::Total; ++i) midimap::map[i] = map[i];
+    if (settings_load_map(map)) {
+        for (int i = 0; i < midimap::Total; ++i) midimap::map[i] = map[i];
+        for (int i = 0; i < kPrograms / 32; ++i) favs[i] = map[midimap::Total + i];
+        model.favOnly = map[midimap::Total + kPrograms / 32] & 1u;
+    }
     user::init(static_cast<uint8_t*>(board_psram()) + (4u << 20));
     engine::load(model.patch);
     audio_start();
@@ -293,6 +317,8 @@ extern "C" void app_poll(void) {
         model.save = settings_save(&set) ? Model::Saved : Model::Failed;
     }
 
+    if (favDirty && !model.learn && HAL_GetTick() - favChanged > 1500u) { if (saveMap()) favDirty = false; else favChanged = HAL_GetTick(); }
+
     model.card = user::poll();
     if (uiAny) { uiAny = false; for (int t = 0; t < midimap::Total; ++t) {                                     // przyciski z MIDI learn
         const uint32_t m = __get_PRIMASK(); __disable_irq();
@@ -303,7 +329,7 @@ extern "C" void app_poll(void) {
             const int i = t - midimap::Raw, top = midimap::rawPick(i);
             editRaw(i, float((int(model.raw[i] * float(top) + 0.5f) + n) % (top + 1)) / float(top));
         } else if (t >= midimap::Raw) { if (n & 1) editRaw(t - midimap::Raw, model.raw[t - midimap::Raw] >= 0.5f ? 0.f : 1.f); }
-        else if (n & 1) { if (t == midimap::Latch) editArp(engine::ArpLatch, model.patch.arp.hold ? 0.f : 1.f); else editSwitch(t - midimap::Switches, !engine::sw(model.patch, t - midimap::Switches)); }
+        else if (n & 1) { if (t == midimap::FavOnly) setFavOnly(!model.favOnly); else if (t == midimap::Latch) editArp(engine::ArpLatch, model.patch.arp.hold ? 0.f : 1.f); else editSwitch(t - midimap::Switches, !engine::sw(model.patch, t - midimap::Switches)); }
     } }
     {
         const uint32_t m = __get_PRIMASK(); __disable_irq();

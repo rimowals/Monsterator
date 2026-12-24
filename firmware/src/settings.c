@@ -79,7 +79,7 @@ bool settings_save(const settings_t *s)
     return ok;
 }
 
-/* ---- mapa MIDI: sektory 5 i 6 na zmiane, zapis = 1152 bajty danych i na koncu 16 bajtow naglowka ----
+/* ---- mapa MIDI: sektory 5 i 6 na zmiane, zapis = 1280 bajtow danych i na koncu 16 bajtow naglowka ----
  * Kasowany jest zawsze sektor bez najnowszej mapy, wiec poprzednia przetrwa zanik zasilania w dowolnej chwili. */
 #define MAP_BASE   0x0800A000u
 #define MAP_SECTOR 5u
@@ -88,12 +88,7 @@ bool settings_save(const settings_t *s)
 #define MAP_PER    (8192u / MAP_SIZE)        /* zapisow w sektorze */
 #define MAP_SLOTS  (2u * MAP_PER)
 #define MAP_AT(s)  (MAP_BASE + (s) / MAP_PER * 8192u + (s) % MAP_PER * MAP_SIZE)
-#define MAP_MAGIC  0x334E4F4Du           /* "MON3" */
-/* Poprzedni format: 32 slowa, 56 zapisow w sektorze. */
-#define OLD_MAGIC  0x324E4F4Du           /* "MON2" */
-#define OLD_WORDS  32u
-#define OLD_SIZE   (OLD_WORDS * 4u + 16u)
-#define OLD_PER    (8192u / OLD_SIZE)
+#define MAP_MAGIC  0x344E4F4Du           /* "MON4"; wczesniej "MON3" (288 slow) i "MON2" (32 slowa) */
 
 static uint32_t map_next, map_seq;
 
@@ -125,17 +120,21 @@ static bool map_read(uint32_t slot, uint32_t *m, uint32_t *seq, bool *blank)
 
 static uint32_t work[SETTINGS_MAP];          /* tylko petla glowna */
 
-/* Mapa poprzedniej wersji: nowy zapis pojdzie do drugiego sektora, wiec ta zostaje az do jego potwierdzenia. */
+/* Zapisy poprzednich wersji: nowy pojdzie do drugiego sektora, wiec stary zostaje az do jego potwierdzenia. */
 static bool load_old(uint32_t *map)
 {
+    static const struct { uint32_t magic, words; } old[2] = { { 0x334E4F4Du, 288u }, { 0x324E4F4Du, 32u } };
     bool found = false, blank;
     uint32_t seq;
-    for (uint32_t k = 0; k < 2u * OLD_PER; k++) {
-        if (!map_read_at(MAP_BASE + k / OLD_PER * 8192u + k % OLD_PER * OLD_SIZE, OLD_WORDS, OLD_MAGIC, work, &seq, &blank) || (found && seq < map_seq)) continue;
-        found = true;
-        map_seq = seq;
-        map_next = k < OLD_PER ? MAP_PER : 0u;
-        for (uint32_t i = 0; i < SETTINGS_MAP; i++) map[i] = i < OLD_WORDS ? work[i] : 0u;
+    for (uint32_t v = 0; v < 2u; v++) {
+        const uint32_t size = old[v].words * 4u + 16u, per = 8192u / size;
+        for (uint32_t k = 0; k < 2u * per; k++) {
+            if (!map_read_at(MAP_BASE + k / per * 8192u + k % per * size, old[v].words, old[v].magic, work, &seq, &blank) || (found && seq < map_seq)) continue;
+            found = true;
+            map_seq = seq;
+            map_next = k < per ? MAP_PER : 0u;
+            for (uint32_t i = 0; i < SETTINGS_MAP; i++) map[i] = i < old[v].words ? work[i] : 0u;
+        }
     }
     return found;
 }
