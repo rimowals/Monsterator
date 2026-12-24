@@ -41,7 +41,7 @@ Ekran ARP: słupki to velocity (można malować palcem, sam dół = pauza), pod 
 innego brzmienia, jeśli ich nie zapiszesz.
 
 Ekran EDIT: OSC (cztery oscylatory), FILTER, ENV (dwie obwiednie głośności i dwie modulacji z celami), LFO, MOD (cztery źródła, każde do dwóch
-celów), VOICE (miks,
+celów), FX (siedem efektów w kolejności toru), VOICE (miks,
 polifonia, mono, portamento, zakres pitch bend). Dotknięcie oscylatora lub filtra na PLAY otwiera jego edycję.
 Przeciągaj w górę lub w prawo; dwa dotknięcia zerują pola z zerem pośrodku. PHASE działa tylko z RETRIG.
 TEMPO SYNC jest wspólny dla LFO, arpeggiatora i delaya. FREE: LFO biegnie bez przerwy, wspólne dla wszystkich nut.

@@ -37,14 +37,16 @@ struct FxMemory { FxFast fast; FxSlow slow; };           // wygodne na PC
 class Effects {
 public:
     void init(FxFast* fast, FxSlow* slow, float sampleRate);
-    void set(const FxParams& p);
-    FxParams& live() { return p_; }
+    void set(const FxParams& p);                          // w trakcie grania: plynnie, bez trzaskow
     void setTempo(float bpm) { bpm_ = bpm; }
     void reset();
     void modulate(float distAmount, float phaserFreq) { modDist_ = distAmount; modPhaser_ = phaserFreq; }   // -1..1
     void process(float* l, float* r, int n);             // n <= 32
 
 private:
+    void snap();
+    void glide(int n);
+    void clear(int effect);
     void distort(float* l, float* r, int n);
     void phaser(float* l, float* r, int n);
     void chorus(float* l, float* r, int n);
@@ -55,7 +57,10 @@ private:
 
     FxFast* m_ = nullptr;
     FxSlow* big_ = nullptr;
-    FxParams p_;
+    FxParams p_, want_;                                   // teraz i cel
+    float mix_[7] = {}, mixTo_[7] = {};                   // wlaczanie efektow: 0..1 w 5 ms
+    bool moving_ = false, fresh_ = true;
+    float chBase_ = -1.f, chDepth_ = 0.f, pre_ = -1.f, dlIn_ = 1.f, rvIn_ = 1.f;   // wejscie echa i poglosu narasta po wlaczeniu
     float sr_ = 48000.f, bpm_ = 120.f, modDist_ = 0.f, modPhaser_ = 0.f;
     float hold_[2] = {}, holdPh_ = 1.f;
     float ap_[2][6] = {}, phFb_[2] = {}, phLfo_ = 0.f;

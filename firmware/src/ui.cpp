@@ -352,13 +352,18 @@ void saveDown(int x, int y) {
     else for (int i = 0; i < 40; ++i) if (charR(i).in(x, y)) { put(keyChar(i)); if (i >= 10) model.shift = false; break; }
 }
 // ---- EDIT: kazde pole to jedna wartosc z banku (model.raw) ----
-enum Fmt : uint8_t { Ten, Int, Bipolar, Cents, Degrees, Percent, AttackT, DecayT, PortaT, Target, Source, RateHz, RateNote };
+enum Fmt : uint8_t { Ten, Int, Bipolar, Cents, Degrees, Percent, AttackT, DecayT, PortaT, Target, Source, RateHz, RateNote, EchoT, Hertz, Decibel, Ratio, Millis };
 struct Field { const char* name; Fmt f; int8_t top = 0, lo = 0, hi = 0, zero = 0; };      // top > 0: wartosc skokowa 0..top, pokazywana jako i - zero
 const char* const kDst[28] = {"-", "VOL A", "VOL B", "VOL AB", "PITCH A", "PITCH B", "PITCH AB", "PHASE A", "PHASE B", "PHASE AB", "PAN A", "PAN B", "PAN AB",
     "CUTOFF A", "CUTOFF B", "CUTOFF AB", "RESO A", "RESO B", "RESO AB", "PHASER", "MIX A", "MIX B", "MIX AB", "LFO1 RATE", "LFO1 GAIN", "LFO2 RATE", "LFO2 GAIN", "DIST"};
 const char* const kSrc[12] = {"-", "VELOCITY", "MOD WHEEL", "KEYTRACK", "AMP ENV A", "AMP ENV B", "MOD ENV 1", "MOD ENV 2", "LFO 1", "LFO 2", "AFTERTOUCH", "STEP VELO"};
 const uint8_t kAmountRaw[16] = {197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 208, 209, 211, 212, 214, 215}, kSourceRaw[4] = {207, 210, 213, 216};
 constexpr int kSync = 148;
+// Efekty w kolejnosci toru: przelacznik silnika, wartosci na dwa rzedy.
+struct FxPage { const char* name; uint8_t sw, count, at[9]; };
+const FxPage kFx[7] = {
+    {"DIST", engine::SwDist, 2, {35, 36}}, {"PHASER", engine::SwPhaser, 8, {133, 129, 135, 134, 132, 131, 136, 130}}, {"CHORUS", engine::SwChorus, 6, {14, 19, 15, 17, 20, 16}},
+    {"EQ", engine::SwEq, 4, {38, 39, 40, 41}}, {"DELAY", engine::SwDelay, 9, {32, 33, 26, 31, 25, 27, 28, 30, 34}}, {"REVERB", engine::SwReverb, 5, {144, 145, 142, 146, 143}}, {"COMP", engine::SwComp, 4, {24, 22, 21, 23}}};
 Field field(int i) {
     if (i >= 81 && i <= 128) switch ((i - 81) % 12) {
         case 0: return {"DETUNE", Ten}; case 1: return {"FINE", Cents}; case 3: return {"NOTE", Int, 14, 0, 14, 7}; case 4: return {"OCTAVE", Int, 6, 0, 6, 3};
@@ -370,6 +375,17 @@ Field field(int i) {
     if (i >= 58 && i < 68) switch ((i - 58) % 5) {
         case 1: return {"GAIN", Ten}; case 2: return {"OFFSET", Bipolar};
         default: if (model.raw[kSync] >= 0.5f) return {"RATE", RateNote, 35, 0, 35, 0}; return {"RATE", RateHz};
+    }
+    switch (i) {
+    case 14: return {"DELAY", Millis}; case 15: return {"DEPTH", Ten}; case 16: case 25: case 36: case 130: case 143: return {"WET", Ten};
+    case 17: case 26: case 131: return {"FEEDBACK", Ten}; case 19: return {"RATE", Hertz}; case 20: case 34: case 136: case 146: return {"WIDTH", Ten};
+    case 21: return {"ATTACK", Millis}; case 22: return {"RATIO", Ratio}; case 23: return {"RELEASE", Millis}; case 24: return {"THRESHOLD", Decibel};
+    case 27: return {"HI CUT", Hertz}; case 28: return {"LOW CUT", Hertz}; case 30: return {"SMEAR", Ten}; case 31: case 135: return {"SPREAD", Ten};
+    case 32: case 33: { const char* n = i == 32 ? "TIME L" : "TIME R"; if (model.raw[kSync] >= 0.5f) return {n, EchoT, 15, 0, 15, 0}; return {n, EchoT}; }
+    case 35: return {"AMOUNT", Ten}; case 38: return {"BASS", Decibel}; case 39: return {"BASS FREQ", Hertz}; case 40: return {"TREBLE", Decibel}; case 41: return {"TREBLE FREQ", Hertz};
+    case 129: return {"CENTER", Ten}; case 132: return {"LFO GAIN", Ten}; case 133: return {"LFO RATE", RateNote, 35, 0, 35, 0}; case 134: return {"L/R OFFSET", Bipolar};
+    case 142: return {"DAMP", Ten}; case 144: return {"PREDELAY", Millis}; case 145: return {"SIZE", Ten};
+    default: break;
     }
     for (int k : kSourceRaw) if (i == k) return {"SOURCE", Source, 11, 0, 11, 0};
     if (i >= 197 && i <= 215) return {"AMOUNT", Bipolar};
@@ -417,6 +433,24 @@ void dRaw(const Rect& r, int i) {
         if (e <= 3) snprintf(buf, sizeof buf, "%d/1%s", 8 >> e, m); else snprintf(buf, sizeof buf, "1/%d%s", 1 << (e - 3), m);
         break;
     }
+    case EchoT: {
+        if (!f.top) { seconds(model.patch.fx.*(i == 32 ? &mon::FxParams::dlSecL : &mon::FxParams::dlSecR)); break; }
+        const int n = 15 - stepOf(i, f); snprintf(buf, sizeof buf, "1/%d%s", 2 << (n / 3 + (n % 3 == 1)), n % 3 == 1 ? "D" : n % 3 == 2 ? "T" : "");
+        break;
+    }
+    case Hertz: {
+        const mon::FxParams& x = model.patch.fx; const float hz = i == 19 ? x.chRateHz : i == 27 ? x.dlHighCutHz : i == 28 ? x.dlLowCutHz : i == 39 ? x.eqBassHz : x.eqTrebleHz;
+        if (hz >= 1000.f) snprintf(buf, sizeof buf, "%d.%d kHz", int(hz / 1000.f), int(hz / 100.f) % 10); else if (hz >= 10.f) snprintf(buf, sizeof buf, "%d Hz", int(hz + 0.5f));
+        else snprintf(buf, sizeof buf, "%d.%02d Hz", int(hz), int(hz * 100.f) % 100);
+        break;
+    }
+    case Decibel: { const int d = int(std::fabs(i == 24 ? 30.f * v : 15.f * v) * 10.f + 0.5f); snprintf(buf, sizeof buf, "%s%d.%d dB", d == 0 ? "" : i == 24 ? "-" : "+", d / 10, d % 10); break; }
+    case Ratio:   { const int d = int(model.patch.fx.cpRatio * 10.f + 0.5f); snprintf(buf, sizeof buf, "%d.%d:1", d / 10, d % 10); break; }
+    case Millis:  {
+        const mon::FxParams& x = model.patch.fx; const float m = i == 14 ? x.chDelayMs : i == 21 ? x.cpAttackMs : i == 23 ? x.cpReleaseMs : x.rvPredelayMs;
+        if (m < 10.f) snprintf(buf, sizeof buf, "%d.%d ms", int(m), int(m * 10.f) % 10); else snprintf(buf, sizeof buf, "%d ms", int(m + 0.5f));
+        break;
+    }
     default:      strcpy(buf, kDst[stepOf(i, f)]); break;
     }
     { const int size = int(strlen(buf)) * 12 > r.w - 6 ? 16 : 24; gfx_text(r.x + r.w / 2, y + (tall ? 24 : 18) + (24 - size) / 2, size, C_WHITE, GFX_CENTER, 0, buf); }
@@ -433,7 +467,8 @@ uint16_t partColor(int i) { return (i >= 105 && i <= 128) || (i >= 48 && i < 54)
 void dPick(const Rect& r, int a) {
     const int i = a & 255, v = a >> 8 & 255, top = a >> 16; const bool on = picked(i, top) == v; const uint16_t c = partColor(i);
     static const char* const in[2][3] = {{"A", "A+B", "OFF"}, {"B", "A+B", "OFF"}};
-    button(r, i == 46 || i == 52 ? kFilter[v] : i == 47 || i == 53 ? (v ? "12 dB" : "24 dB") : in[i == 50][v], on, c, c == CYAN ? 0x1A2B : DARKA);
+    static const char* const dist[5] = {"OVERDRIVE", "FOLDBACK", "CLIP", "DECIMATE", "BITCRUSH"};
+    button(r, i == 37 ? dist[v] : i == 46 || i == 52 ? kFilter[v] : i == 47 || i == 53 ? (v ? "12 dB" : "24 dB") : in[i == 50][v], on, c, c == CYAN ? 0x1A2B : DARKA);
 }
 void dWave(const Rect& r, int a) {
     static const char* const lfo[11] = {"SINE", "SAW", "RAMP", "TRI", "PULSE", "HPULSE", "QPULSE", "TRISAW", "LORENZ", "S+H", "RANDOM"};
@@ -468,9 +503,9 @@ void dWave(const Rect& r, int a) {
 }
 void dToggle(const Rect& r, int i) {
     const bool on = model.raw[i] >= 0.5f; const int k = i >= 81 && i <= 128 ? (i - 81) % 12 : -1;
-    button(r, k == 7 ? "RETRIG" : k == 2 ? "INVERT" : i == 57 ? "WARM DRIVE" : i == 58 || i == 63 ? "FREE" : i == kSync ? (on ? "TEMPO SYNC" : "SYNC OFF") : i == 80 ? (on ? "MONO" : "POLY") : on ? "PORTA: ZAWSZE" : "PORTA: LEGATO", on, partColor(i), DARKA);
+    button(r, k == 7 ? "RETRIG" : k == 2 ? "INVERT" : i == 57 ? "WARM DRIVE" : i == 58 || i == 63 ? "FREE" : i == 18 ? "DUAL" : i == 29 ? "PING PONG" : i == 242 ? "2-POLE" : i == kSync ? (on ? "TEMPO SYNC" : "SYNC OFF") : i == 80 ? (on ? "MONO" : "POLY") : on ? "PORTA: ZAWSZE" : "PORTA: LEGATO", on, partColor(i), DARKA);
 }
-void dTab(const Rect& r, int i) { static const char* const t[kTabs] = {"OSC", "FILTER", "ENV", "LFO", "MOD", "VOICE"}; const bool on = model.editTab == i; box(r, on ? 0x2987 : BG, on ? DIM : LINE); label(r, t[i], 16, on ? C_WHITE : DIM); }
+void dTab(const Rect& r, int i) { static const char* const t[kTabs] = {"OSC", "FILTER", "ENV", "LFO", "MOD", "FX", "VOICE"}; const bool on = model.editTab == i; box(r, on ? 0x2987 : BG, on ? DIM : LINE); label(r, t[i], 16, on ? C_WHITE : DIM); }
 void dInit(const Rect& r, int) { box(r, model.initAsk ? 0x4000 : PANEL, model.initAsk ? RED : LINE); label(r, model.initAsk ? "SKASOWAĆ ZMIANY?" : "INIT", 16, model.initAsk ? RED : TEXT); }
 void dOscSel(const Rect& r, int i) {
     static const char* const n[4] = {"A1", "A2", "B1", "B2"};
@@ -481,6 +516,12 @@ void dOscSel(const Rect& r, int i) {
     gfx_text(r.x + 50, r.y + 14, 16, o.voices ? TEXT : OFF, GFX_LEFT, 0, buf);
 }
 void dLfoSel(const Rect& r, int i) { button(r, i ? "LFO 2" : "LFO 1", model.editLfo == i, AMBER, DARKA); }
+void dFxSel(const Rect& r, int i) {
+    const bool on = engine::sw(model.patch, kFx[i].sw), sel = model.editFx == i;
+    box(r, sel ? DARKA : BG, sel ? AMBER : LINE); label({int16_t(r.x + 8), r.y, int16_t(r.w - 8), r.h}, kFx[i].name, 16, sel ? AMBER : on ? TEXT : DIM);
+    gfx_rect(r.x + 8, r.y + r.h / 2 - 4, 8, 8, on ? GREEN : LINE);
+}
+void dFxOn(const Rect& r, int i) { const bool on = engine::sw(model.patch, kFx[i].sw); snprintf(buf, sizeof buf, "%s %s", kFx[i].name, on ? "ON" : "OFF"); button(r, buf, on, GREEN, DARKG); }
 const char* const kEnv[4] = {"AMP A", "AMP B", "MOD 1", "MOD 2"};
 const int kEnvRaw[4] = {0, 4, 71, 75};
 void dEnvSel(const Rect& r, int i) { button(r, kEnv[i], model.editEnv == i, i == 1 ? CYAN : AMBER, i == 1 ? 0x1A2B : DARKA); }
@@ -507,7 +548,7 @@ void dFilterHead(const Rect& r, int i) {
     if (!on) strcpy(buf, "wejście:"); else if (hz >= 1000) snprintf(buf, sizeof buf, "C4 %d.%dk", hz / 1000 > 22 ? 22 : hz / 1000, hz / 100 % 10); else snprintf(buf, sizeof buf, "C4 %d Hz", hz);
     gfx_text(r.x + 4, r.y + 18, 16, DIM, GFX_LEFT, 0, buf);
 }
-Rect tabR(int i) { return {int16_t(76 + i * 90), 62, 86, 34}; }
+Rect tabR(int i) { return {int16_t(76 + i * 80), 62, 76, 34}; }
 constexpr Rect kInit{640, 62, 160, 34};
 template <class A> void buildEdit(A add) {
     for (int i = 0; i < kTabs; ++i) add(tabR(i), dTab, i);
@@ -560,6 +601,18 @@ template <class A> void buildEdit(A add) {
             for (int i = 0; i < 2; ++i) { const int m = 8 + 2 * k + i; add(cell(1 + 2 * i, 5, y, 69), dRaw, 225 + m); add(cell(2 + 2 * i, 5, y, 69), dRaw, kAmountRaw[m]); }
         }
         break;
+    case kTabFx: {
+        const int x = model.editFx; const FxPage& p = kFx[x];
+        for (int i = 0; i < 7; ++i) add(cell(i, 7, 100, 42), dFxSel, i);
+        add(cell(0, 4, 146, 48), dFxOn, x);
+        if (x == 0) for (int i = 0; i < 5; ++i) add({int16_t(258 + i * 109), 146, 105, 48}, dPick, pickArg(37, i, 4));
+        if (x == 2) add(cell(1, 4, 146, 48), dToggle, 18);
+        if (x == 3) add(cell(1, 4, 146, 48), dToggle, 242);
+        if (x == 4) { add(cell(1, 4, 146, 48), dToggle, 29); add(cell(2, 4, 146, 48), dToggle, kSync); }
+        const int first = p.count > 5 ? (p.count + 1) / 2 : p.count, cols = first < 4 ? (first == 2 ? 2 : 3) : first;
+        for (int i = 0; i < p.count; ++i) add(cell(i < first ? i : i - first, cols, i < first ? 198 : 295, 93), dRaw, p.at[i]);
+        break;
+    }
     default: {
         static const uint8_t at[6] = {69, 70, 68, 139, 138, 141};
         for (int i = 0; i < 6; ++i) add(cell(i % 3, 3, 100 + i / 3 * 118, 114), dRaw, at[i]);
@@ -671,6 +724,8 @@ void editDown(Finger& f, int x, int y) {
         } else if (d == dToggle) editRaw(i, model.raw[i] >= 0.5f ? 0.f : 1.f);
         else if (d == dOscSel) model.editOsc = a;
         else if (d == dEnvSel) model.editEnv = a;
+        else if (d == dFxSel) model.editFx = a;
+        else if (d == dFxOn) editSwitch(kFx[a].sw, !engine::sw(model.patch, kFx[a].sw));
         else if (d == dLfoSel) model.editLfo = a;
     });
 }
@@ -801,7 +856,7 @@ void draw() {
     int s = fbs[0] == fb ? 0 : fbs[1] == fb ? 1 : !fbs[0] ? 0 : 1;
     if (fbs[s] != fb) { fbs[s] = fb; seenPage[s] = -1; }
     bool any = false;
-    const int key = model.page != kPageEdit ? model.page : 100 + model.editTab * 2 + (model.editTab == kTabEnv && model.editEnv >= 2);
+    const int key = model.page != kPageEdit ? model.page : 100 + model.editTab * 2 + (model.editTab == kTabEnv && model.editEnv >= 2) + (model.editTab == kTabFx ? 100 + model.editFx : 0);
     if (seenPage[s] != key) {
         gfx_begin(fb, 0, 0, 800, 480); gfx_rect(0, 0, 800, 480, BG);
         for (uint32_t& h : seen[s]) h = 0;

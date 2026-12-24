@@ -30,9 +30,66 @@ static_assert(reverbSize() <= FxFast::kReverb, "bufor poglosu za krotki");
 }
 
 void Effects::init(FxFast* fast, FxSlow* slow, float sr) { m_ = fast; big_ = slow; sr_ = sr; reset(); }
-void Effects::set(const FxParams& p) { p_ = p; }
+
+// Kolejnosc jak w process().
+static bool FxParams::* const kOn[7] = {&FxParams::dist, &FxParams::phaser, &FxParams::chorus, &FxParams::eq, &FxParams::delay, &FxParams::reverb, &FxParams::comp};
+static float FxParams::* const kGlide[] = {
+    &FxParams::distAmount, &FxParams::distWet, &FxParams::phCenter, &FxParams::phSpread, &FxParams::phOffset, &FxParams::phWidth, &FxParams::phGain, &FxParams::phFeedback, &FxParams::phWet,
+    &FxParams::chDelayMs, &FxParams::chDepth, &FxParams::chRateHz, &FxParams::chFeedback, &FxParams::chWidth, &FxParams::chWet, &FxParams::eqBassDb, &FxParams::eqBassHz, &FxParams::eqTrebleDb, &FxParams::eqTrebleHz,
+    &FxParams::dlHighCutHz, &FxParams::dlLowCutHz, &FxParams::dlSmear, &FxParams::dlSpread, &FxParams::dlFeedback, &FxParams::dlWidth, &FxParams::dlWet,
+    &FxParams::rvPredelayMs, &FxParams::rvDamp, &FxParams::rvSize, &FxParams::rvWidth, &FxParams::rvWet, &FxParams::cpRatio, &FxParams::cpThresholdDb, &FxParams::cpAttackMs, &FxParams::cpReleaseMs};
+
+void Effects::snap() {
+    p_ = want_; moving_ = false; chBase_ = pre_ = -1.f; dlIn_ = rvIn_ = 1.f;
+    for (int k = 0; k < 7; ++k) mix_[k] = mixTo_[k] = p_.*kOn[k] ? 1.f : 0.f;
+}
+void Effects::set(const FxParams& p) {
+    want_ = p;
+    if (fresh_) { snap(); return; }
+    // Dlugosc echa ma wlasne przejscie w delay(), reszta wchodzi w glide().
+    p_.dlBeatsL = p.dlBeatsL; p_.dlBeatsR = p.dlBeatsR; p_.dlSecL = p.dlSecL; p_.dlSecR = p.dlSecR; p_.dlPingPong = p.dlPingPong; p_.sync = p.sync; p_.phRate = p.phRate;
+    moving_ = true;
+}
+void Effects::glide(int n) {
+    for (int k = 0; k < 7; ++k) mix_[k] = mixTo_[k];
+    if (!moving_) return;
+    bool busy = false;
+    const float a = 1.f - std::exp(-float(n) / (0.02f * sr_)), step = float(n) / (0.005f * sr_);
+    for (auto f : kGlide) {
+        const float to = want_.*f, d = to - p_.*f;
+        if (std::fabs(d) <= 1e-4f * (std::fabs(to) + 0.01f)) p_.*f = to; else { p_.*f += a * d; busy = true; }
+    }
+    for (int k = 0; k < 7; ++k) {
+        // Rodzaj znieksztalcenia, Dual i 2-Pole zmieniaja sie przy wyciszonym efekcie.
+        const bool other = (k == 0 && p_.distType != want_.distType) || (k == 2 && p_.chDual != want_.chDual) || (k == 3 && p_.eq2 != want_.eq2);
+        if (other && mix_[k] <= 0.f) {
+            if (k == 0) p_.distType = want_.distType; else if (k == 2) p_.chDual = want_.chDual; else p_.eq2 = want_.eq2;
+        }
+        const float goal = want_.*kOn[k] && !(other && mix_[k] > 0.f) ? 1.f : 0.f;
+        if (mix_[k] <= 0.f && goal > 0.f) clear(k);
+        const float d = goal - mix_[k];
+        mixTo_[k] = d > step ? mix_[k] + step : d < -step ? mix_[k] - step : goal;
+        if (other || mixTo_[k] != goal) busy = true;
+        p_.*kOn[k] = want_.*kOn[k];
+    }
+    moving_ = busy;
+}
+// Stan efektu sprzed wylaczenia nie moze wrocic po wlaczeniu.
+void Effects::clear(int k) {
+    auto zero = [](void* p, unsigned bytes) { float* f = static_cast<float*>(p); for (unsigned i = 0; i < bytes / sizeof(float); ++i) f[i] = 0.f; };
+    for (int c = 0; c < 2; ++c) switch (k) {
+        case 0: hold_[c] = distZ_[c] = 0.f; holdPh_ = 1.f; break;
+        case 1: zero(ap_[c], sizeof ap_[c]); phFb_[c] = 0.f; break;
+        case 2: chBase_ = -1.f; break;                    // bufor zapisuje sie zawsze
+        case 3: zero(eqZ_[c], sizeof eqZ_[c]); break;
+        case 4: zero(m_->smear[c], sizeof m_->smear[c]); dlLp_[c] = dlHp_[c] = dlLen_[c] = 0.f; dlAge_ = 0; dlFade_ = 0; dlIn_ = 0.f; break;
+        case 5: zero(m_->reverb[c], sizeof m_->reverb[c]); zero(combLp_[c], sizeof combLp_[c]); preAge_ = 0; pre_ = -1.f; rvIn_ = 0.f; break;
+        default: env_ = 0.f; cpGain_ = 1.f; break;
+    }
+}
 
 void Effects::reset() {
+    fresh_ = true; snap();
     if (!m_) return;
     float* f = reinterpret_cast<float*>(m_);
     for (unsigned i = 0; i < sizeof(FxFast) / sizeof(float); ++i) f[i] = 0.f;
@@ -49,13 +106,32 @@ void Effects::reset() {
 }
 
 void Effects::process(float* l, float* r, int n) {
-    if (p_.dist)   distort(l, r, n);
-    if (p_.phaser) phaser(l, r, n);
-    if (p_.chorus) chorus(l, r, n);
-    if (p_.eq)     equalizer(l, r, n);
-    if (p_.delay)  delay(l, r, n);
-    if (p_.reverb) reverb(l, r, n);
-    if (p_.comp)   compressor(l, r, n);
+    auto run = [&](int k) {
+        switch (k) {
+        case 0: distort(l, r, n); break;
+        case 1: phaser(l, r, n); break;
+        case 2: chorus(l, r, n); break;
+        case 3: equalizer(l, r, n); break;
+        case 4: delay(l, r, n); break;
+        case 5: reverb(l, r, n); break;
+        default: compressor(l, r, n); break;
+        }
+    };
+    fresh_ = false;
+    glide(n);
+    for (int k = 0; k < 7; ++k) {
+        const float a0 = mix_[k], a1 = mixTo_[k];
+        if (a0 <= 0.f && a1 <= 0.f) {
+            if (k == 2 && m_) for (int i = 0; i < n; ++i, ++chW_) { m_->chorus[0][chW_ & (FxFast::kChorus - 1)] = l[i]; m_->chorus[1][chW_ & (FxFast::kChorus - 1)] = r[i]; }
+            continue;
+        }
+        if (a0 >= 1.f && a1 >= 1.f) { run(k); continue; }
+        float dl[32], dr[32];
+        for (int i = 0; i < n; ++i) { dl[i] = l[i]; dr[i] = r[i]; }
+        run(k);
+        const float d = (a1 - a0) / float(n); float a = a0;
+        for (int i = 0; i < n; ++i) { a += d; l[i] = dl[i] + a * (l[i] - dl[i]); r[i] = dr[i] + a * (r[i] - dr[i]); }
+    }
 }
 
 void Effects::distort(float* l, float* r, int n) {
@@ -127,8 +203,11 @@ void Effects::phaser(float* l, float* r, int n) {
 
 void Effects::chorus(float* l, float* r, int n) {
     constexpr uint32_t M = FxFast::kChorus - 1;
-    const float base = p_.chDelayMs * 0.001f * sr_, inc = p_.chRateHz / sr_;
-    const float depth = 0.974f * base * (std::exp(5.06f * p_.chDepth) - 1.f) / 156.6f;   // zmierzone dla 0.5 i 1
+    const float baseTo = p_.chDelayMs * 0.001f * sr_, inc = p_.chRateHz / sr_;
+    const float depthTo = 0.974f * baseTo * (std::exp(5.06f * p_.chDepth) - 1.f) / 156.6f;   // zmierzone dla 0.5 i 1
+    if (chBase_ < 0.f) { chBase_ = baseTo; chDepth_ = depthTo; }
+    float base = chBase_, depth = chDepth_; const float db = (baseTo - base) / float(n), dd = (depthTo - depth) / float(n);
+    chBase_ = baseTo; chDepth_ = depthTo;
     const float cfb = p_.chFeedback * (p_.chDual ? 0.636f : 0.9f);                  // dwa odczepy razem: petla ponizej 1
     const Mix mx = mixSin(p_.chWet); const float wet = mx.wet, dry = mx.dry;
     auto tap = [&](const float* b, float d) {
@@ -141,7 +220,7 @@ void Effects::chorus(float* l, float* r, int n) {
     chLfo_ += inc * float(n); chLfo_ -= std::floor(chLfo_);
     const float ds = (std::sin(kTau * chLfo_) - s0) / float(n), dc = (std::cos(kTau * chLfo_) - c0) / float(n);
     for (int i = 0; i < n; ++i) {
-        s0 += ds; c0 += dc;
+        s0 += ds; c0 += dc; base += db; depth += dd;
         float a = tap(m_->chorus[0], base + depth * s0), b = tap(m_->chorus[1], base + depth * c0);
         if (p_.chDual) { a = 0.7071f * (a + tap(m_->chorus[0], base - depth * s0)); b = 0.7071f * (b + tap(m_->chorus[1], base - depth * c0)); }
         m_->chorus[0][chW_ & M] = l[i] + cfb * a;
@@ -208,12 +287,14 @@ void Effects::delay(float* l, float* r, int n) {
                 y[c] = (1.f - 0.65f * sm) * y[c] + 0.65f * sm * x;
             }
         }
+        float il = l[i], ir = r[i];
+        if (dlIn_ < 1.f) { il *= dlIn_; ir *= dlIn_; dlIn_ += 1.f / 512.f; if (dlIn_ > 1.f) dlIn_ = 1.f; }
         if (p_.dlPingPong) {
-            big_->delay[0][dlW_ & M] = 0.5f * (l[i] + sp * (l[i] + r[i])) + fb * y[1];
-            big_->delay[1][dlW_ & M] = 0.5f * (1.f - sp) * r[i] + fb * y[0];
+            big_->delay[0][dlW_ & M] = 0.5f * (il + sp * (il + ir)) + fb * y[1];
+            big_->delay[1][dlW_ & M] = 0.5f * (1.f - sp) * ir + fb * y[0];
         } else {
-            big_->delay[0][dlW_ & M] = l[i] + fb * y[0];
-            big_->delay[1][dlW_ & M] = r[i] + fb * y[1];
+            big_->delay[0][dlW_ & M] = il + fb * y[0];
+            big_->delay[1][dlW_ & M] = ir + fb * y[1];
         }
         const float mid = 0.5f * (y[0] + y[1]), s = 0.5f * (y[0] - y[1]) * p_.dlWidth;
         l[i] = dry * l[i] + wet * (mid + s); r[i] = dry * r[i] + wet * (mid - s);
@@ -222,12 +303,17 @@ void Effects::delay(float* l, float* r, int n) {
 
 void Effects::reverb(float* l, float* r, int n) {
     constexpr uint32_t P = FxSlow::kPre - 1;
-    const uint32_t pre = uint32_t(clamp(p_.rvPredelayMs * 0.001f * sr_, 0.f, float(P - 1)));
+    const float preTo = clamp(p_.rvPredelayMs * 0.001f * sr_, 0.f, float(P - 1));
+    if (pre_ < 0.f) pre_ = preTo;
+    float preNow = pre_; const float dp = (preTo - pre_) / float(n); pre_ = preTo;
     static const float kLoop[5] = {0.395f, 0.736f, 0.883f, 0.953f, 0.9942f};     // z tempa zaniku w probkach
     const float fb = table(kLoop, p_.rvSize), damp = 0.4f * p_.rvDamp;
     const Mix mx = mixCos(p_.rvWet); const float wet = mx.wet, dry = mx.dry;
     for (int i = 0; i < n; ++i, ++preW_) {
-        big_->pre[0][preW_ & P] = 0.0164f * l[i]; big_->pre[1][preW_ & P] = 0.0164f * r[i];
+        preNow += dp; const uint32_t pre = dp == 0.f ? uint32_t(preTo) : uint32_t(clamp(preNow, 0.f, float(P - 1)));
+        const float in = 0.0164f * rvIn_;
+        if (rvIn_ < 1.f && (rvIn_ += 1.f / 512.f) > 1.f) rvIn_ = 1.f;
+        big_->pre[0][preW_ & P] = in * l[i]; big_->pre[1][preW_ & P] = in * r[i];
         const bool ready = preAge_ >= pre;
         if (preAge_ < P) ++preAge_;
         float y[2];

@@ -22,6 +22,63 @@ float arpSeconds(float v) { return 0.2523f * std::exp(-4.387f * (v - 0.5f)); }  
 float lfoBeats(float v) { const int i = pick(v, 35); return i == 0 ? 48.f : rhythm(32.f, i - 1); }   // 8/1D .. 1/256T
 float delayBeats(float v) { return rhythm(2.f, 15 - pick(v, 15)); }                          // 1/64 .. 1/2
 
+static bool setFx(FxParams& f, int i, float v) {
+    auto expo = [v](float lo, float hi) { return lo * std::pow(hi / lo, v); };
+    switch (i) {
+    case 14: f.chDelayMs = 1.f + 39.f * v; break;
+    case 15: f.chDepth = v; break;
+    case 16: f.chWet = v; break;
+    case 17: f.chFeedback = v; break;
+    case 18: f.chDual = on(v); break;
+    case 19: f.chRateHz = expo(0.0134f, 27.5f); break;
+    case 20: f.chWidth = v; break;
+    case 21: f.cpAttackMs = 0.1f + 299.9f * v; break;
+    case 22: f.cpRatio = 1.f / (1.f - 0.99f * v); break;
+    case 23: f.cpReleaseMs = 1.f + 499.f * v; break;
+    case 24: f.cpThresholdDb = -30.f * v; break;
+    case 25: f.dlWet = v; break;
+    case 26: f.dlFeedback = v; break;
+    case 27: f.dlHighCutHz = expo(21120.f, 82.5f); break;
+    case 28: f.dlLowCutHz = expo(3.23f, 26483.f); break;
+    case 29: f.dlPingPong = on(v); break;
+    case 30: f.dlSmear = v; break;
+    case 31: f.dlSpread = v; break;
+    case 32: f.dlBeatsL = delayBeats(v); f.dlSecL = 0.031f * std::exp2(5.f * v); break;
+    case 33: f.dlBeatsR = delayBeats(v); f.dlSecR = 0.031f * std::exp2(5.f * v); break;
+    case 34: f.dlWidth = v; break;
+    case 35: f.distAmount = v; break;
+    case 36: f.distWet = v; break;
+    case 37: f.distType = uint8_t(pick(v, 4)); break;
+    case 38: f.eqBassDb = 15.f * v; break;
+    case 39: f.eqBassHz = expo(13.75f, 880.f); break;
+    case 40: f.eqTrebleDb = 15.f * v; break;
+    case 41: f.eqTrebleHz = expo(440.f, 28160.f); break;
+    case 129: f.phCenter = v; break;
+    case 130: f.phWet = v; break;
+    case 131: f.phFeedback = v; break;
+    case 132: f.phGain = v; break;
+    case 133: f.phRate = v; break;
+    case 134: f.phOffset = 2.f * v - 1.f; break;
+    case 135: f.phSpread = v; break;
+    case 136: f.phWidth = v; break;
+    case 142: f.rvDamp = v; break;
+    case 143: f.rvWet = v; break;
+    case 144: f.rvPredelayMs = 200.f * v; break;
+    case 145: f.rvSize = v; break;
+    case 146: f.rvWidth = v; break;
+    case 218: f.chorus = on(v); break;
+    case 219: f.comp = on(v); break;
+    case 220: f.delay = on(v); break;
+    case 221: f.dist = on(v); break;
+    case 222: f.eq = on(v); break;
+    case 223: f.phaser = on(v); break;
+    case 224: f.reverb = on(v); break;
+    case 242: f.eq2 = on(v); break;
+    default: return false;
+    }
+    return true;
+}
+
 void decodePatch(const float* p, const char* name, Patch& o) {
     o = Patch{};
     for (int i = 0; i < 35 && name && name[i]; ++i) o.name[i] = name[i];
@@ -98,25 +155,11 @@ void decodePatch(const float* p, const char* name, Patch& o) {
         a.pattern[i].velocity = uint8_t(pick(p[181 + i], 127));
     }
 
-    // Efekty: jednostki wedlug opisow samej wtyczki (bank/ref/params.csv).
-    FxParams& f = o.fx;
-    auto expo = [](float lo, float hi, float v) { return lo * std::pow(hi / lo, v); };
-    f.sync = o.sync;
-    f.chorus = on(p[218]); f.comp = on(p[219]); f.delay = on(p[220]); f.dist = on(p[221]);
-    f.eq = on(p[222]); f.phaser = on(p[223]); f.reverb = on(p[224]);
-    f.chDelayMs = 1.f + 39.f * p[14]; f.chDepth = p[15]; f.chWet = p[16]; f.chFeedback = p[17]; f.chDual = on(p[18]);
-    f.chRateHz = expo(0.0134f, 27.5f, p[19]); f.chWidth = p[20];
-    f.cpAttackMs = 0.1f + 299.9f * p[21]; f.cpReleaseMs = 1.f + 499.f * p[23]; f.cpThresholdDb = -30.f * p[24];
-    f.cpRatio = 1.f / (1.f - 0.99f * p[22]);
-    f.dlWet = p[25]; f.dlFeedback = p[26]; f.dlHighCutHz = expo(21120.f, 82.5f, p[27]); f.dlLowCutHz = expo(3.23f, 26483.f, p[28]);
-    f.dlPingPong = on(p[29]); f.dlSmear = p[30]; f.dlSpread = p[31]; f.dlBeatsL = delayBeats(p[32]); f.dlBeatsR = delayBeats(p[33]);
-    f.dlSecL = 0.031f * std::exp2(5.f * p[32]); f.dlSecR = 0.031f * std::exp2(5.f * p[33]); f.dlWidth = p[34];
-    f.distAmount = p[35]; f.distWet = p[36]; f.distType = uint8_t(pick(p[37], 4));
-    f.eqBassDb = 15.f * p[38]; f.eqBassHz = expo(13.75f, 880.f, p[39]); f.eqTrebleDb = 15.f * p[40]; f.eqTrebleHz = expo(440.f, 28160.f, p[41]);
-    f.eq2 = on(p[242]);
-    f.phCenter = p[129]; f.phWet = p[130]; f.phFeedback = p[131]; f.phGain = p[132]; f.phRate = p[133];
-    f.phOffset = 2.f * p[134] - 1.f; f.phSpread = p[135]; f.phWidth = p[136];
-    f.rvDamp = p[142]; f.rvWet = p[143]; f.rvPredelayMs = 200.f * p[144]; f.rvSize = p[145]; f.rvWidth = p[146];
+    o.fx.sync = o.sync;
+    for (int i = 14; i < 42; ++i) setFx(o.fx, i, p[i]);
+    for (int i = 129; i < 147; ++i) setFx(o.fx, i, p[i]);
+    for (int i = 218; i < 225; ++i) setFx(o.fx, i, p[i]);
+    setFx(o.fx, 242, p[242]);
 }
 
 Edit setRaw(Patch& p, int i, float v) {
@@ -181,7 +224,7 @@ Edit setRaw(Patch& p, int i, float v) {
     case 140: p.portaAlways = on(v); return Edit::Live;
     case 141: p.portaTime = 3.f * v * v * v * v * v; return Edit::Live;
     case 148: p.sync = p.fx.sync = on(v); p.arp.rateSeconds = p.sync ? 0.f : arpSeconds(0.5f); return Edit::Sync;   // tempo arpeggiatora ustawia potem wolajacy
-    default:  return Edit::None;
+    default:  return setFx(p.fx, i, v) ? Edit::Sync : Edit::None;
     }
 }
 
