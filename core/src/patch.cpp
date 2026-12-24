@@ -13,6 +13,8 @@ float rhythm(float whole, int i) {
     for (int o = i / 3; o > 0; --o) b *= 0.5f;
     return b;
 }
+const int kAmount[16] = {197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 208, 209, 211, 212, 214, 215};
+const int kSource[4] = {207, 210, 213, 216};
 } // namespace
 
 float arpBeats(float v) { return rhythm(4.f, pick(v, 18)); }                                 // 1/1 .. 1/64
@@ -72,8 +74,6 @@ void decodePatch(const float* p, const char* name, Patch& o) {
     o.portaTime = 3.f * t * t * t * t * t;
     o.sync = on(p[148]);
 
-    static const int kAmount[16] = {197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 208, 209, 211, 212, 214, 215};
-    static const int kSource[4] = {207, 210, 213, 216};
     for (int i = 0; i < 16; ++i) {
         ModSlot& s = o.mod[i];
         s.src = i < 8 ? ModSrc(int(ModSrc::ModEnv1) + i / 2) : ModSrc(pick(p[kSource[(i - 8) / 2]], 11));
@@ -153,7 +153,19 @@ Edit setRaw(Patch& p, int i, float v) {
         default: p.filter[f].slope24 = !on(v); return Edit::Jump;
         }
     }
-    if (i >= 197 && i <= 204) { p.mod[i - 197].amount = 20.f * v - 10.f; return Edit::Live; }
+    if (i >= 58 && i < 68) {
+        LfoParams& l = p.lfo[(i - 58) / 5];
+        switch ((i - 58) % 5) {
+        case 0:  l.free = on(v); break;
+        case 1:  l.gain = v; break;
+        case 2:  l.offset = 2.f * v - 1.f; break;
+        case 3:  l.rate = v; break;
+        default: l.wave = LfoWave(pick(v, 10)); break;
+        }
+        return Edit::Live;
+    }
+    for (int k = 0; k < 16; ++k) if (i == kAmount[k]) { p.mod[k].amount = 20.f * v - 10.f; return Edit::Live; }
+    for (int k = 0; k < 4; ++k) if (i == kSource[k]) { p.mod[8 + 2 * k].src = p.mod[9 + 2 * k].src = ModSrc(pick(v, 11)); return Edit::Live; }
     if (i >= 225 && i <= 240) { const int d = pick(v, 32); p.mod[i - 225].dst = d < int(ModDst::Count) ? ModDst(d) : ModDst::None; return Edit::Live; }
     switch (i) {
     case 54:  p.ctlCutoff = v; return Edit::Live;
@@ -168,6 +180,7 @@ Edit setRaw(Patch& p, int i, float v) {
     case 139: p.polyphony = pick(v, 16) < 1 ? 1 : pick(v, 16); return Edit::Live;
     case 140: p.portaAlways = on(v); return Edit::Live;
     case 141: p.portaTime = 3.f * v * v * v * v * v; return Edit::Live;
+    case 148: p.sync = p.fx.sync = on(v); p.arp.rateSeconds = p.sync ? 0.f : arpSeconds(0.5f); return Edit::Sync;   // tempo arpeggiatora ustawia potem wolajacy
     default:  return Edit::None;
     }
 }

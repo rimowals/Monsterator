@@ -21,6 +21,8 @@ static bool same(const Patch& a, const Patch& b) {
     }
     for (int i = 0; i < 2; ++i) ok = ok && a.filter[i].type == b.filter[i].type && a.filter[i].slope24 == b.filter[i].slope24 && a.filter[i].drive == b.filter[i].drive && a.filter[i].warm == b.filter[i].warm
         && a.cutoff[i] == b.cutoff[i] && a.reso[i] == b.reso[i] && a.input[i] == b.input[i] && a.mix[i] == b.mix[i] && same(a.amp[i], b.amp[i]) && same(a.modEnv[i], b.modEnv[i]);
+    ok = ok && a.sync == b.sync && a.fx.sync == b.fx.sync && (a.arp.rateSeconds > 0.f) == (b.arp.rateSeconds > 0.f);
+    for (int i = 0; i < 2; ++i) ok = ok && a.lfo[i].wave == b.lfo[i].wave && a.lfo[i].rate == b.lfo[i].rate && a.lfo[i].gain == b.lfo[i].gain && same(a.lfo[i].offset, b.lfo[i].offset) && a.lfo[i].free == b.lfo[i].free;
     for (int i = 0; i < 16; ++i) ok = ok && a.mod[i].src == b.mod[i].src && a.mod[i].dst == b.mod[i].dst && same(a.mod[i].amount, b.mod[i].amount);
     return ok;
 }

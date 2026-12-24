@@ -46,7 +46,7 @@ constexpr int kRawParams = 244;
 void decodePatch(const float* raw, const char* name, Patch& out);
 // Zmiana jednej wartosci (oscylatory, filtry, obwiednie, glos, modulacje z obwiedni). Wynik jak po pelnym rozkodowaniu.
 // Zwraca, czego wymagaja brzmiace glosy.
-enum class Edit : uint8_t { None, Live, Smooth, Jump, Reset };   // Live: nic, Smooth: odswiez, Jump: odswiez bez trzasku, Reset: ucisz
+enum class Edit : uint8_t { None, Live, Smooth, Jump, Reset, Sync };   // Sync: efekty i arpeggiator, Live: nic, Smooth: odswiez, Jump: odswiez bez trzasku, Reset: ucisz
 Edit setRaw(Patch& p, int index, float v);
 
 // Dlugosc okresu w cwiercnutach dla parametrow rytmicznych (Sync wlaczony).

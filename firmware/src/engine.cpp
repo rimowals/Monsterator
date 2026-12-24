@@ -95,6 +95,7 @@ void handle(const Msg& m) {
     case Ev::Raw: {
         const Edit e = setRaw(syn->live(), m.a, m.v);
         if (e == Edit::Smooth || e == Edit::Jump) syn->applyVoices(e == Edit::Jump);
+        else if (e == Edit::Sync) syn->applyLive();
         else if (e == Edit::Reset) { syn->allNotesOff(); for (bool& h : held) h = false; }
         break;
     }

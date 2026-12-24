@@ -352,10 +352,13 @@ void saveDown(int x, int y) {
     else for (int i = 0; i < 40; ++i) if (charR(i).in(x, y)) { put(keyChar(i)); if (i >= 10) model.shift = false; break; }
 }
 // ---- EDIT: kazde pole to jedna wartosc z banku (model.raw) ----
-enum Fmt : uint8_t { Ten, Int, Bipolar, Cents, Degrees, Percent, AttackT, DecayT, PortaT, Target };
+enum Fmt : uint8_t { Ten, Int, Bipolar, Cents, Degrees, Percent, AttackT, DecayT, PortaT, Target, Source, RateHz, RateNote };
 struct Field { const char* name; Fmt f; int8_t top = 0, lo = 0, hi = 0, zero = 0; };      // top > 0: wartosc skokowa 0..top, pokazywana jako i - zero
 const char* const kDst[28] = {"-", "VOL A", "VOL B", "VOL AB", "PITCH A", "PITCH B", "PITCH AB", "PHASE A", "PHASE B", "PHASE AB", "PAN A", "PAN B", "PAN AB",
     "CUTOFF A", "CUTOFF B", "CUTOFF AB", "RESO A", "RESO B", "RESO AB", "PHASER", "MIX A", "MIX B", "MIX AB", "LFO1 RATE", "LFO1 GAIN", "LFO2 RATE", "LFO2 GAIN", "DIST"};
+const char* const kSrc[12] = {"-", "VELOCITY", "MOD WHEEL", "KEYTRACK", "AMP ENV A", "AMP ENV B", "MOD ENV 1", "MOD ENV 2", "LFO 1", "LFO 2", "AFTERTOUCH", "STEP VELO"};
+const uint8_t kAmountRaw[16] = {197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 208, 209, 211, 212, 214, 215}, kSourceRaw[4] = {207, 210, 213, 216};
+constexpr int kSync = 148;
 Field field(int i) {
     if (i >= 81 && i <= 128) switch ((i - 81) % 12) {
         case 0: return {"DETUNE", Ten}; case 1: return {"FINE", Cents}; case 3: return {"NOTE", Int, 14, 0, 14, 7}; case 4: return {"OCTAVE", Int, 6, 0, 6, 3};
@@ -364,7 +367,12 @@ Field field(int i) {
     if (i < 8 || (i >= 71 && i < 79)) switch ((i < 8 ? i : i - 71) % 4) {
         case 0: return {"ATTACK", AttackT}; case 1: return {"DECAY", DecayT}; case 2: return {"RELEASE", DecayT}; default: return {"SUSTAIN", Ten};
     }
-    if (i >= 197 && i <= 204) return {"AMOUNT", Bipolar};
+    if (i >= 58 && i < 68) switch ((i - 58) % 5) {
+        case 1: return {"GAIN", Ten}; case 2: return {"OFFSET", Bipolar};
+        default: if (model.raw[kSync] >= 0.5f) return {"RATE", RateNote, 35, 0, 35, 0}; return {"RATE", RateHz};
+    }
+    for (int k : kSourceRaw) if (i == k) return {"SOURCE", Source, 11, 0, 11, 0};
+    if (i >= 197 && i <= 215) return {"AMOUNT", Bipolar};
     if (i >= 225 && i <= 240) return {"TARGET", Target, 32, 0, 27, 0};
     switch (i) {
     case 42: case 48: return {"CUTOFF", Ten}; case 43: case 49: return {"DRIVE", Ten}; case 45: case 51: return {"RESO", Ten};
@@ -396,9 +404,22 @@ void dRaw(const Rect& r, int i) {
     case AttackT: seconds(mon::Envelope::attackTime(v)); break;
     case DecayT:  seconds(mon::Envelope::decayTime(v)); break;
     case PortaT:  if (v < 0.2f) strcpy(buf, "OFF"); else seconds(3.f * v * v * v * v * v); break;
+    case Source:  strcpy(buf, kSrc[stepOf(i, f)]); break;
+    case RateHz: {
+        const float hz = 0.0416667f * std::exp(8.43555f * v); const int h = int(hz * 100.f + 0.5f);
+        if (hz < 10.f) snprintf(buf, sizeof buf, "%d.%02d Hz", h / 100, h % 100); else snprintf(buf, sizeof buf, "%d Hz", (h + 50) / 100);
+        break;
+    }
+    case RateNote: {                             // 8/1D, 8/1, 4/1D, 8/1T, 4/1 ... jak mon::lfoBeats
+        const int n = stepOf(i, f) - 1;
+        if (n < 0) { strcpy(buf, "8/1D"); break; }
+        const int e = n / 3 + (n % 3 == 1); const char* m = n % 3 == 1 ? "D" : n % 3 == 2 ? "T" : "";
+        if (e <= 3) snprintf(buf, sizeof buf, "%d/1%s", 8 >> e, m); else snprintf(buf, sizeof buf, "1/%d%s", 1 << (e - 3), m);
+        break;
+    }
     default:      strcpy(buf, kDst[stepOf(i, f)]); break;
     }
-    gfx_text(r.x + r.w / 2, y + (tall ? 24 : 18), 24, C_WHITE, GFX_CENTER, 0, buf);
+    { const int size = int(strlen(buf)) * 12 > r.w - 6 ? 16 : 24; gfx_text(r.x + r.w / 2, y + (tall ? 24 : 18) + (24 - size) / 2, size, C_WHITE, GFX_CENTER, 0, buf); }
     const int w = r.w - 16, h = tall ? 8 : 5, x = r.x + 8, by = tall ? y + 62 : r.y + r.h - 9;
     const float q = f.top ? float(stepOf(i, f) - f.lo) / float(f.hi - f.lo) : v; const int e = int(float(w) * (q < 0.f ? 0.f : q > 1.f ? 1.f : q));
     gfx_rect(x, by, w, h, LINE);
@@ -415,15 +436,23 @@ void dPick(const Rect& r, int a) {
     button(r, i == 46 || i == 52 ? kFilter[v] : i == 47 || i == 53 ? (v ? "12 dB" : "24 dB") : in[i == 50][v], on, c, c == CYAN ? 0x1A2B : DARKA);
 }
 void dWave(const Rect& r, int a) {
-    const int i = a & 255, v = a >> 8 & 255; const bool on = picked(i, 7) == v; const uint16_t c = on ? partColor(i) : DIM;
+    static const char* const lfo[11] = {"SINE", "SAW", "RAMP", "TRI", "PULSE", "HPULSE", "QPULSE", "TRISAW", "LORENZ", "S+H", "RANDOM"};
+    enum { Fall = 8, Lorenz, Hold, Rand };
+    static const uint8_t shape[11] = {0, Fall, 1, 2, 3, 4, 5, 6, Lorenz, Hold, Rand};
+    const int i = a & 255, v = a >> 8 & 255, top = a >> 16, kind = top == 10 ? shape[v] : v; const bool on = picked(i, top) == v; const uint16_t c = on ? partColor(i) : DIM;
     box(r, on ? (c == CYAN ? 0x1A2B : DARKA) : BG, on ? c : LINE);
-    gfx_text(r.x + r.w / 2, r.y + r.h - 18, 16, c, GFX_CENTER, 0, kWave[v]);
+    gfx_text(r.x + r.w / 2, r.y + r.h - 18, 16, c, GFX_CENTER, 0, top == 10 ? lfo[v] : kWave[v]);
     static const int8_t sine[16] = {0, 38, 71, 92, 100, 92, 71, 38, 0, -38, -71, -92, -100, -92, -71, -38};
-    constexpr int w = 64, half = 9; int last = 0; uint32_t rnd = 77;
+    static const int8_t rnds[9] = {-20, 85, -70, 30, -95, 60, 10, -50, 90}, lorenz[17] = {10, 45, 70, 40, 65, 35, 75, 20, -60, -35, -70, -25, -80, 5, 60, 30, 55};
+    const int w = r.w - 14 < 64 ? r.w - 14 : 64; constexpr int half = 9; int last = 0; uint32_t rnd = 77;
     for (int x = 0; x < w; ++x) {
         const int p = x * 200 / w; int y;                                    // p: 0..199 = dwa okresy po 100
         const int q = p % 100;
-        switch (v) {
+        switch (kind) {
+        case Fall: y = 100 - 2 * q; break;
+        case Hold: y = rnds[p / 25]; break;
+        case Rand: y = rnds[p / 25] + (rnds[p / 25 + 1] - rnds[p / 25]) * (p % 25) / 25; break;
+        case Lorenz: y = lorenz[p * 2 / 25] + (lorenz[p * 2 / 25 + 1] - lorenz[p * 2 / 25]) * (p * 2 % 25) / 25; break;
         case 0: y = sine[q * 16 / 100]; break;
         case 1: y = q < 50 ? 2 * q : 2 * q - 200; break;
         case 2: y = q < 25 ? 4 * q : q < 75 ? 200 - 4 * q : 4 * q - 400; break;
@@ -439,9 +468,9 @@ void dWave(const Rect& r, int a) {
 }
 void dToggle(const Rect& r, int i) {
     const bool on = model.raw[i] >= 0.5f; const int k = i >= 81 && i <= 128 ? (i - 81) % 12 : -1;
-    button(r, k == 7 ? "RETRIG" : k == 2 ? "INVERT" : i == 57 ? "WARM DRIVE" : i == 80 ? (on ? "MONO" : "POLY") : on ? "PORTA: ZAWSZE" : "PORTA: LEGATO", on, partColor(i), DARKA);
+    button(r, k == 7 ? "RETRIG" : k == 2 ? "INVERT" : i == 57 ? "WARM DRIVE" : i == 58 || i == 63 ? "FREE" : i == kSync ? (on ? "TEMPO SYNC" : "SYNC OFF") : i == 80 ? (on ? "MONO" : "POLY") : on ? "PORTA: ZAWSZE" : "PORTA: LEGATO", on, partColor(i), DARKA);
 }
-void dTab(const Rect& r, int i) { static const char* const t[kTabs] = {"OSC", "FILTER", "ENV", "VOICE"}; const bool on = model.editTab == i; box(r, on ? 0x2987 : BG, on ? DIM : LINE); label(r, t[i], 16, on ? C_WHITE : DIM); }
+void dTab(const Rect& r, int i) { static const char* const t[kTabs] = {"OSC", "FILTER", "ENV", "LFO", "MOD", "VOICE"}; const bool on = model.editTab == i; box(r, on ? 0x2987 : BG, on ? DIM : LINE); label(r, t[i], 16, on ? C_WHITE : DIM); }
 void dInit(const Rect& r, int) { box(r, model.initAsk ? 0x4000 : PANEL, model.initAsk ? RED : LINE); label(r, model.initAsk ? "SKASOWAĆ ZMIANY?" : "INIT", 16, model.initAsk ? RED : TEXT); }
 void dOscSel(const Rect& r, int i) {
     static const char* const n[4] = {"A1", "A2", "B1", "B2"};
@@ -451,6 +480,7 @@ void dOscSel(const Rect& r, int i) {
     if (o.voices) snprintf(buf, sizeof buf, "%s x%d", kWave[int(o.wave)], o.voices); else strcpy(buf, "OFF");
     gfx_text(r.x + 50, r.y + 14, 16, o.voices ? TEXT : OFF, GFX_LEFT, 0, buf);
 }
+void dLfoSel(const Rect& r, int i) { button(r, i ? "LFO 2" : "LFO 1", model.editLfo == i, AMBER, DARKA); }
 const char* const kEnv[4] = {"AMP A", "AMP B", "MOD 1", "MOD 2"};
 const int kEnvRaw[4] = {0, 4, 71, 75};
 void dEnvSel(const Rect& r, int i) { button(r, kEnv[i], model.editEnv == i, i == 1 ? CYAN : AMBER, i == 1 ? 0x1A2B : DARKA); }
@@ -515,6 +545,21 @@ template <class A> void buildEdit(A add) {
         for (int i = 0; i < 4; ++i) add(cell(i, 4, 295, 93), dRaw, q + at[i]);
         break;
     }
+    case kTabLfo: {
+        const int l = model.editLfo, q = 58 + 5 * l;
+        for (int i = 0; i < 2; ++i) add(cell(i, 4, 100, 42), dLfoSel, i);
+        add(cell(2, 4, 100, 42), dToggle, q); add(cell(3, 4, 100, 42), dToggle, kSync);
+        for (int i = 0; i < 11; ++i) add(cell(i, 11, 146, 48), dWave, pickArg(q + 4, i, 10));
+        add(cell(0, 3, 198, 93), dRaw, q + 3); add(cell(1, 3, 198, 93), dRaw, q + 1); add(cell(2, 3, 198, 93), dRaw, q + 2);
+        for (int i = 0; i < 2; ++i) { const int m = 4 + 2 * l + i; add(cell(2 * i, 4, 295, 93), dRaw, 225 + m); add(cell(2 * i + 1, 4, 295, 93), dRaw, kAmountRaw[m]); }
+        break;
+    }
+    case kTabMod:
+        for (int k = 0; k < 4; ++k) {
+            const int y = 100 + k * 73; add(cell(0, 5, y, 69), dRaw, kSourceRaw[k]);
+            for (int i = 0; i < 2; ++i) { const int m = 8 + 2 * k + i; add(cell(1 + 2 * i, 5, y, 69), dRaw, 225 + m); add(cell(2 + 2 * i, 5, y, 69), dRaw, kAmountRaw[m]); }
+        }
+        break;
     default: {
         static const uint8_t at[6] = {69, 70, 68, 139, 138, 141};
         for (int i = 0; i < 6; ++i) add(cell(i % 3, 3, 100 + i / 3 * 118, 114), dRaw, at[i]);
@@ -626,6 +671,7 @@ void editDown(Finger& f, int x, int y) {
         } else if (d == dToggle) editRaw(i, model.raw[i] >= 0.5f ? 0.f : 1.f);
         else if (d == dOscSel) model.editOsc = a;
         else if (d == dEnvSel) model.editEnv = a;
+        else if (d == dLfoSel) model.editLfo = a;
     });
 }
 void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klawisz, 3 = main out

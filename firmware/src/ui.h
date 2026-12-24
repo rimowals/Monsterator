@@ -21,14 +21,14 @@ struct Model {                       // stan petli glownej, pokazywany na ekrani
     user::Card card = user::Card::None;
     char saveName[24] = {}; int saveSlot = 0; bool shift = true, confirm = false; const char* saveNote = "";
     bool edited = false;             // brzmienie zmienione od wczytania
-    int editTab = 0, editOsc = 0, editEnv = 0; bool initAsk = false;      // ekran EDIT
+    int editTab = 0, editOsc = 0, editEnv = 0, editLfo = 0; bool initAsk = false;      // ekran EDIT
     int octave = 48;                 // najnizsza nuta klawiatury ekranowej
     int page = 0, bankPage = 0;
     int mainDb = -20; enum Save : uint8_t { Saved, Pending, Failed } save = Saved;
 };
 extern Model model;
 enum Page { kPagePlay, kPageBank, kPageInfo, kPageMidi = 4, kPageArp, kPageSave, kPageEdit };
-enum EditTab { kTabOsc, kTabFilter, kTabEnv, kTabVoice, kTabs };
+enum EditTab { kTabOsc, kTabFilter, kTabEnv, kTabLfo, kTabMod, kTabVoice, kTabs };
 constexpr int kUserBase = 512, kPrograms = kUserBase + user::kSlots;   // 0..511 bank, 512.. wlasne
 
 namespace ui {

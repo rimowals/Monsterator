@@ -81,7 +81,9 @@ void stepProgram(int d) {
     for (int i = 0; i < kPrograms; ++i) { n = (n + d + kPrograms) % kPrograms; if (programUsed(n)) { wanted = n; return; } }
 }
 void editParam(int i, float v) { model.edited = true; engine::rawParam(model.raw, i, v); engine::setParam(model.patch, i, v); engine::push(Ev::Param, uint8_t(i), v); }
-void editRaw(int i, float v) { model.edited = true; model.raw[i] = v; (void)mon::setRaw(model.patch, i, v); engine::push(Ev::Raw, uint8_t(i), v); }
+void editRaw(int i, float v) { model.edited = true; model.raw[i] = v; (void)mon::setRaw(model.patch, i, v); engine::push(Ev::Raw, uint8_t(i), v);
+    if (i == 148) editArp(engine::ArpTime, model.raw[11]);                // to samo pokretlo znaczy teraz nuty albo sekundy
+}
 void initPatch() { wanted = kWantInit; }
 void editSwitch(int i, bool on) { model.edited = true; engine::rawSwitch(model.raw, i, on); engine::setSw(model.patch, i, on); engine::push(Ev::Switch, uint8_t(i), on ? 1.f : 0.f); }
 

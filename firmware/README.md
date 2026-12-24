@@ -40,9 +40,11 @@ Ekran ARP: słupki to velocity (można malować palcem, sam dół = pauza), pod 
 (dotknięcie). nanoKONTROL steruje tu ośmioma pokrętłami z dołu ekranu. Zmiany działają od razu, ale znikają po wybraniu
 innego brzmienia, jeśli ich nie zapiszesz.
 
-Ekran EDIT: OSC (cztery oscylatory), FILTER, ENV (dwie obwiednie głośności i dwie modulacji z celami), VOICE (miks,
+Ekran EDIT: OSC (cztery oscylatory), FILTER, ENV (dwie obwiednie głośności i dwie modulacji z celami), LFO, MOD (cztery źródła, każde do dwóch
+celów), VOICE (miks,
 polifonia, mono, portamento, zakres pitch bend). Dotknięcie oscylatora lub filtra na PLAY otwiera jego edycję.
 Przeciągaj w górę lub w prawo; dwa dotknięcia zerują pola z zerem pośrodku. PHASE działa tylko z RETRIG.
+TEMPO SYNC jest wspólny dla LFO, arpeggiatora i delaya. FREE: LFO biegnie bez przerwy, wspólne dla wszystkich nut.
 INIT zaczyna od pustego brzmienia: jedna piła, otwarty filtr, bez efektów.
 
 **SAVE** zapisuje bieżące brzmienie w banku USER (U 001–128) na karcie SD (FAT32 lub FAT16): plik `MONSTER/U001.MON`
