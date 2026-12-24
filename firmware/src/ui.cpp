@@ -159,7 +159,14 @@ void dInfo(const Rect& r, int) {
 }
 
 // Podglad MIDI: najnowsze na gorze. Odrzucone (inne porty niz 1) sa przygaszone.
-constexpr int kLogRows = 15;
+constexpr int kLogRows = 13;
+void dUsbDevice(const Rect& r, int i) {
+    gfx_rect(r.x, r.y, r.w, r.h, BG);
+    const UsbDevice d = usbDevice[i];
+    if (d.on) snprintf(buf, sizeof buf, "USB %d: %04X:%04X  %s %d B  porty %d  %s  %s", i + 1, d.vid, d.pid, d.type == 3 ? "INTERRUPT" : d.type == 2 ? "BULK" : "?", d.size, d.ports, d.speed == 2 ? "480 Mb/s" : "12 Mb/s", d.hub ? "przez hub" : "bez huba");
+    else snprintf(buf, sizeof buf, "USB %d: brak", i + 1);
+    gfx_text(r.x + 12, r.y + 4, 16, d.on ? CYAN : OFF, GFX_LEFT, 0, buf);
+}
 void dMidiHead(const Rect& r, int) {
     gfx_rect(r.x, r.y, r.w, r.h, BG);
     gfx_text(r.x + 12, r.y + 4, 24, AMBER, GFX_LEFT, 0, "PODGLĄD MIDI");
@@ -227,7 +234,8 @@ int build(Widget* w) {
         for (int i = 0; i < kPerPage; ++i) add(rowR(i), dRow, i);
     } else if (model.page == 4) {
         add({76, 62, 724, 34}, dMidiHead, 0);
-        for (int i = 0; i < kLogRows; ++i) add({76, int16_t(98 + i * 24), 724, 24}, dMidiRow, i);
+        for (int i = 0; i < 2; ++i) add({76, int16_t(96 + i * 24), 724, 24}, dUsbDevice, i);
+        for (int i = 0; i < kLogRows; ++i) add({76, int16_t(150 + i * 24), 724, 24}, dMidiRow, i);
     } else add({76, 62, 724, 418}, dInfo, 0);
     return n;
 }

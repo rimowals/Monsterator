@@ -231,6 +231,15 @@ void tuh_umount_cb(uint8_t daddr)
 
 /* ---- USB-MIDI ------------------------------------------------------------- */
 
+static uint8_t  ep_type[CFG_TUH_MIDI];
+static uint16_t ep_size[CFG_TUH_MIDI];
+void tuh_midi_descriptor_cb(uint8_t idx, const tuh_midi_descriptor_cb_t *d)
+{
+    if (idx >= CFG_TUH_MIDI || d->desc_epin == NULL) return;
+    ep_type[idx] = d->desc_epin->bmAttributes.xfer;
+    ep_size[idx] = tu_edpt_packet_size(d->desc_epin);
+}
+
 void tuh_midi_mount_cb(uint8_t idx, const tuh_midi_mount_cb_t *info)
 {
     uint16_t vid = 0, pid = 0;
@@ -238,13 +247,16 @@ void tuh_midi_mount_cb(uint8_t idx, const tuh_midi_mount_cb_t *info)
     (void)tuh_vid_pid_get(info->daddr, &vid, &pid);
     kind[idx] = vid != 0x0944u ? MIDI_FROM_KEYS : pid == 0x0117u ? MIDI_FROM_NANO2 : MIDI_FROM_NANO1;
     own_clock[idx] = vid == 0x0763u;
+    tuh_bus_info_t bus = { 0 };
+    (void)tuh_bus_info_get(info->daddr, &bus);
+    app_usb_device(idx, true, vid, pid, ep_type[idx], ep_size[idx], info->rx_cable_count, bus.speed, bus.hub_addr != 0u);
     midi_count++;
     publish();
 }
 
 void tuh_midi_umount_cb(uint8_t idx)
 {
-    (void)idx;
+    app_usb_device(idx, false, 0, 0, 0, 0, 0, 0, false);
     if (midi_count) midi_count--;
     publish();
 }

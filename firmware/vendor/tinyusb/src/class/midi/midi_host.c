@@ -291,6 +291,12 @@ uint16_t midih_open(uint8_t rhport, uint8_t dev_addr, const tusb_desc_interface_
 
       case TUSB_DESC_ENDPOINT: {
         const tusb_desc_endpoint_t *p_ep = (const tusb_desc_endpoint_t *) p_desc;
+        // Monsterator: some keyboards have an interrupt endpoint. Behind a high speed hub that needs periodic splits,
+        // and an answer fetched too late is lost. On the wire the tokens are the same, so poll it like a bulk one.
+        tusb_desc_endpoint_t ep_bulk = *p_ep;
+        if (p_ep->bmAttributes.xfer == TUSB_XFER_INTERRUPT && tu_edpt_packet_size(p_ep) <= 64) {
+          ep_bulk.bmAttributes.xfer = TUSB_XFER_BULK;
+        }
 
         p_desc = tu_desc_next(p_desc); // next to CS endpoint
         TU_VERIFY(tu_desc_in_bounds(p_desc, desc_end), 0);
@@ -307,8 +313,8 @@ uint16_t midih_open(uint8_t rhport, uint8_t dev_addr, const tusb_desc_interface_
           desc_cb.desc_epin      = p_ep;
           ep_stream              = &p_midi->ep_stream.rx;
         }
-        TU_ASSERT(tuh_edpt_open(dev_addr, p_ep), 0);
-        tu_edpt_stream_open(ep_stream, dev_addr, p_ep, tu_edpt_packet_size(p_ep));
+        TU_ASSERT(tuh_edpt_open(dev_addr, &ep_bulk), 0);
+        tu_edpt_stream_open(ep_stream, dev_addr, &ep_bulk, tu_edpt_packet_size(p_ep));
         tu_edpt_stream_clear(ep_stream);
 
         break;

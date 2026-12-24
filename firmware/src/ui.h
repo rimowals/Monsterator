@@ -25,6 +25,8 @@ void touch();
 constexpr uint32_t kMidiLog = 32;
 struct MidiLog { uint32_t ms; uint8_t from, port, st, a, b; bool used; };
 extern MidiLog midiLog[kMidiLog]; extern volatile uint32_t midiLogCount;
+struct UsbDevice { bool on, hub; uint16_t vid, pid, size; uint8_t type, ports, speed; };
+extern UsbDevice usbDevice[2];
 uint32_t nowMs();
 // Dzialania dostarczane przez app.cpp
 void selectProgram(int n);

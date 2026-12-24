@@ -77,6 +77,10 @@ extern "C" void app_midi_log(uint8_t from, uint8_t port, uint8_t st, uint8_t a, 
     midiLog[i % kMidiLog] = {HAL_GetTick(), from, port, st, a, b, used};
     __set_PRIMASK(m);
 }
+UsbDevice usbDevice[2];
+extern "C" void app_usb_device(uint8_t idx, bool on, uint16_t vid, uint16_t pid, uint8_t type, uint16_t size, uint8_t ports, uint8_t speed, bool hub) {
+    if (idx < 2) usbDevice[idx] = {on, hub, vid, pid, size, type, ports, speed};
+}
 uint32_t nowMs() { return HAL_GetTick(); }
 
 extern "C" void app_usb_status(bool vbus, uint8_t devices, uint8_t midi) { model.vbus = vbus; model.usbDevices = devices; model.usbMidi = midi; }
