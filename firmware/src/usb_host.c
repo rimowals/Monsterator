@@ -271,10 +271,16 @@ void tuh_midi_rx_cb(uint8_t idx, uint32_t xferred_bytes)
             uint8_t cin = pkt[i] & 0x0Fu;
             const uint8_t cable = pkt[i] >> 4, st = pkt[i + 1];
             const bool rt = (cin == 0x3u && st == 0xF2u) || (cin == 0xFu && st >= 0xF8u);
+            const uint8_t from = idx < CFG_TUH_MIDI ? kind[idx] : MIDI_FROM_KEYS;
+            /* MMC (F0 7F id 06 cmd F7): transport buttons of some keyboards, only for MIDI learn. */
+            static bool mmc[CFG_TUH_MIDI + 1];
+            const uint8_t dev = idx < CFG_TUH_MIDI ? idx : CFG_TUH_MIDI;
+            if (cin == 0x4u) { mmc[dev] = st == 0xF0u && pkt[i + 2] == 0x7Fu; continue; }
+            if (cin == 0x7u && mmc[dev] && st == 0x06u) app_midi_event(from, (uint8_t)(cable + 1u), 0xF0u, pkt[i + 2] & 0x7Fu, 127u, false);
+            if (cin >= 0x5u && cin <= 0x7u) mmc[dev] = false;
             if (!rt && (cin < 0x8u || cin > 0xEu)) continue;
             /* Port 1 has the keys. The others of e.g. an Oxygen Pro are DAW control and also look like notes. */
             const bool use = cable == 0u && !(rt && idx < CFG_TUH_MIDI && own_clock[idx]);
-            const uint8_t from = idx < CFG_TUH_MIDI ? kind[idx] : MIDI_FROM_KEYS;
             app_midi_event(from, (uint8_t)(cable + 1u), st, pkt[i + 2], pkt[i + 3], use);
         }
     }

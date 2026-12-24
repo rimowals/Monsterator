@@ -46,7 +46,7 @@ void dName(const Rect& r, int) {
         gfx_text(r.x + 8, r.y + 8, 16, CYAN, GFX_LEFT, 0, "MIDI LEARN");
         if (t < 0) strcpy(buf, "Dotknij pola na ekranie");
         else if (model.learnDone) { char c[20]; midimap::describe(midimap::map[t], c, sizeof c); snprintf(buf, sizeof buf, "%s = %s", kTarget[t], c); }
-        else snprintf(buf, sizeof buf, "%s: %s", kTarget[t], midimap::isButton(t) ? "naciśnij pad lub guzik" : "rusz gałką");
+        else snprintf(buf, sizeof buf, "%s: %s", kTarget[t], t == midimap::Prev || t == midimap::Next ? "guzik lub obrót w prawo" : midimap::isButton(t) ? "naciśnij pad lub guzik" : "rusz gałką");
         gfx_text(r.x + 8, r.y + 32, 16, C_WHITE, GFX_LEFT, 0, buf);
         return;
     }
@@ -222,6 +222,7 @@ void dMidiRow(const Rect& r, int i) {
     else if (type == 0xE) snprintf(buf, sizeof buf, "PITCH BEND %d", (int(e.b) << 7 | e.a) - 8192);
     else if (type == 0xC) snprintf(buf, sizeof buf, "PROGRAM %d", e.a + 1);
     else if (type == 0xD) snprintf(buf, sizeof buf, "AFTERTOUCH %d", e.a);
+    else if (e.st == 0xF0) snprintf(buf, sizeof buf, "MMC %d", e.a);
     else snprintf(buf, sizeof buf, "%s", e.st == 0xFA ? "START" : e.st == 0xFB ? "CONTINUE" : e.st == 0xFC ? "STOP" : e.st == 0xF2 ? "POZYCJA" : "INNE");
     gfx_text(r.x + 270, r.y + 4, 16, c, GFX_LEFT, 0, buf);
     if (type < 0xF) { snprintf(buf, sizeof buf, "kanał %d", (e.st & 15) + 1); gfx_text(r.x + 560, r.y + 4, 16, e.used ? DIM : OFF, GFX_LEFT, 0, buf); }

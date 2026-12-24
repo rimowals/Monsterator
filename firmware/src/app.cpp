@@ -26,6 +26,7 @@ volatile uint32_t notes, offs;
 struct Edit { volatile bool dirty; volatile float v; };
 Edit arpEdits[engine::ArpKnobs];             // nanoKONTROL na ekranie ARP
 Edit edits[engine::ParamCount];              // zmiany z MIDI do pokazania na ekranie
+volatile int wantedSteps;                    // zmiana brzmienia ze strzalek, galek i enkoderow
 volatile uint8_t uiButtons[midimap::Count];  // nacisniecia z MIDI learn, wykonuje petla glowna
 Edit mainEdit;
 volatile uint32_t clkCount, clkFirst, clkLastMs; volatile float clkBpm;
@@ -122,18 +123,27 @@ static void playMidi(uint8_t from, uint8_t st, uint8_t a, uint8_t b);
 static bool mapMidi(uint8_t from, uint8_t port, uint8_t st, uint8_t a, uint8_t b) {
     using namespace midimap;
     const uint8_t type = st & 0xF0u;
-    if (type != 0xB0u && type != 0x90u && type != 0x80u) return false;
+    if (type != 0xB0u && type != 0x90u && type != 0x80u && type != 0xC0u && st != 0xF0u) return false;
     const uint32_t c = pack(from, port, st, a);
-    const bool on = type == 0xB0u ? b >= 64u : type == 0x90u && b != 0u;
+    static uint8_t last[Count];
+    bool on = type == 0xC0u || type == 0xF0u || (type == 0x90u && b != 0u);
     const int sel = model.learnSel;
     if (model.learn && sel >= 0 && !model.learnDone && ((type == 0xB0u && a < 120u) || (on && isButton(sel)))) {
-        assign(sel, c); model.learnDone = true;
+        assign(sel, c); last[sel] = b; model.learnDone = true;
+        if (type == 0xB0u && (sel == Prev || sel == Next)) (void)steps(sel, b);
         return true;
     }
     const int t = find(c);
     if (t < 0) return false;
+    const bool arrow = t == Prev || t == Next;
+    if (type == 0xB0u && isButton(t)) {                                   // przejscie przez 64, zeby galka nie przelaczala bez konca
+        on = b >= 64u && (last[t] < 64u || (b == 127u && last[t] == 127u));
+        last[t] = b;
+    }
+    const int n = !arrow ? 0 : type == 0xB0u ? steps(t, b) : on ? (t == Next ? 1 : -1) : 0;
     if (model.learn && t == sel) return true;                             // reszta ruchu galki podczas nauki nic nie zmienia
-    if (isButton(t)) { if (on) uiButtons[t] = uint8_t(uiButtons[t] + 1u); }
+    if (arrow) { if (n) { const uint32_t m = __get_PRIMASK(); __disable_irq(); wantedSteps = wantedSteps + n; __set_PRIMASK(m); } }
+    else if (isButton(t)) { if (on) uiButtons[t] = uint8_t(uiButtons[t] + 1u); }
     else if (type == 0xB0u) {
         if (t < Switches) setFromMidi(t, b);
         else if (t == MainOut) { mainEdit.v = float(b); mainEdit.dirty = true; }
@@ -142,9 +152,9 @@ static bool mapMidi(uint8_t from, uint8_t port, uint8_t st, uint8_t a, uint8_t b
     return true;
 }
 extern "C" void app_midi_event(uint8_t from, uint8_t port, uint8_t st, uint8_t a, uint8_t b, bool use) {
-    const bool mapped = st < 0xF0u && mapMidi(from, port, st, a & 0x7Fu, b & 0x7Fu);
+    const bool mapped = st <= 0xF0u && mapMidi(from, port, st, a & 0x7Fu, b & 0x7Fu);
     logMidi(from, port, st, a, b, use || mapped);
-    if (use && !mapped) playMidi(from, st, a, b);
+    if (use && !mapped && st != 0xF0u) playMidi(from, st, a, b);
 }
 UsbDevice usbDevice[2];
 extern "C" void app_usb_device(uint8_t idx, bool on, uint16_t vid, uint16_t pid, uint8_t type, uint16_t size, uint8_t ports, uint8_t speed, bool hub) {
@@ -274,8 +284,14 @@ extern "C" void app_poll(void) {
         const int n = uiButtons[t]; uiButtons[t] = 0;
         __set_PRIMASK(m);
         if (!n) continue;
-        if (t == midimap::Prev || t == midimap::Next) for (int k = 0; k < n; ++k) stepProgram(t == midimap::Next ? 1 : -1);
-        else if (n & 1) { if (t == midimap::Latch) editArp(engine::ArpLatch, model.patch.arp.hold ? 0.f : 1.f); else editSwitch(t - midimap::Switches, !engine::sw(model.patch, t - midimap::Switches)); }
+        if (n & 1) { if (t == midimap::Latch) editArp(engine::ArpLatch, model.patch.arp.hold ? 0.f : 1.f); else editSwitch(t - midimap::Switches, !engine::sw(model.patch, t - midimap::Switches)); }
+    }
+    {
+        const uint32_t m = __get_PRIMASK(); __disable_irq();
+        int n = wantedSteps; wantedSteps = 0;
+        __set_PRIMASK(m);
+        for (; n > 0; --n) stepProgram(1);
+        for (; n < 0; ++n) stepProgram(-1);
     }
     if (mainEdit.dirty) { mainEdit.dirty = false; editMain(kMainMin - 1 + int(mainEdit.v * float(1 - kMainMin) / 127.f + 0.5f)); }
 
