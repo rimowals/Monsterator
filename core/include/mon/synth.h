@@ -68,7 +68,9 @@ public:
     void setVoiceLimit(int n);                           // przy przeciazeniu procesora: nadmiarowe glosy znikaja
     int  voiceLimit() const { return limit_; }
     Patch& live() { return p_; }                         // zmiany podczas grania (ten sam watek co render)
+    void applyArp()  { arp_.params() = p_.arp; }
     void applyLive() { fx_.set(p_.fx); arp_.params() = p_.arp; }
+    int arpStep() const { return p_.arpOn ? arp_.currentStep() : -1; }
     Controllers controllers;
     MidiClock clock;
     void clockPulse() { if (clock.pulse()) arp_.restart(); }

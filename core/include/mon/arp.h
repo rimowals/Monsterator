@@ -102,6 +102,7 @@ public:
     void allNotesOff(uint32_t frame, NoteSink& out);
     void reset();
 
+    int currentStep() const { return running_ ? shown_ : -1; }   // krok wzoru, ktory wlasnie gra (do pokazania)
     int sequenceLength() const { return seqLen_; }
 
 private:
@@ -133,6 +134,7 @@ private:
     double gridTime_ = 0, nextTick_ = 0;
     double beat_ = 0, origin_ = 0; bool locked_ = false, onGrid_ = false, wasLocked_ = false;
     bool running_ = false, dirty_ = true;
+    int shown_ = 0;
     int stepIdx_ = 0, seqIdx_ = 0, wrapCount_ = 0, chordOct_ = 0;
     uint32_t tickCount_ = 0, rng_ = 0x12345678u;
 };

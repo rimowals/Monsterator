@@ -16,7 +16,8 @@ constexpr uint16_t AMBER = 0xF529, CYAN = 0x4E1C, GREEN = 0x6E91, YELLOW = 0xF60
 
 const char* const kParam[8] = {"CUTOFF", "RESO", "ATTACK", "DECAY", "RELEASE", "LFO1", "DELAY", "REVERB"};
 const char* const kSwitch[8] = {"ARP", "DIST", "PHAS", "CHOR", "EQ", "DLY", "REV", "COMP"};
-const char* const kPage[5] = {"PLAY", "BANK", "INFO", "PANIC", "MIDI"};
+struct Nav { const char* name; int page; };
+const Nav kNav[6] = {{"PLAY", kPagePlay}, {"ARP", kPageArp}, {"BANK", kPageBank}, {"INFO", kPageInfo}, {"MIDI", kPageMidi}, {"PANIC", -1}};
 const char* const kWave[8] = {"SINE", "SAW", "TRI", "PULSE", "HPULSE", "QPULSE", "TRISAW", "NOISE"};
 const char* const kMode[10] = {"Up", "Down", "Up/Down", "Up/Down2", "Down/Up", "Down/Up2", "Random", "Ordered", "Step", "Chord"};
 const char* const kFilter[4] = {"BYPASS", "LP", "BP", "HP"};
@@ -31,14 +32,15 @@ void box(const Rect& r, uint16_t fill, uint16_t line) { gfx_rect(r.x, r.y, r.w, 
 void label(const Rect& r, const char* t, int size, uint16_t c) { gfx_text(r.x + r.w / 2, r.y + (r.h - size) / 2, size, c, GFX_CENTER, 0, t); }
 
 void dNav(const Rect& r, int i) {
-    const bool on = model.page == i;
-    box(r, on ? 0x2987 : BG, on ? DIM : LINE); label(r, kPage[i], 16, i == 3 ? RED : on ? C_WHITE : DIM);
+    const bool on = model.page == kNav[i].page;
+    box(r, on ? 0x2987 : BG, on ? DIM : LINE); label(r, kNav[i].name, 16, kNav[i].page < 0 ? RED : on ? C_WHITE : DIM);
 }
 void dArrow(const Rect& r, int i) { box(r, PANEL, LINE); label(r, i < 0 ? "<" : ">", 32, TEXT); }
 void dName(const Rect& r, int) {
     gfx_rect(r.x, r.y, r.w, r.h, PANEL);
     if (model.count) snprintf(buf, sizeof buf, "%c %03d", 'A' + model.program / 128, model.program % 128 + 1); else strcpy(buf, "INIT");
     gfx_text(r.x + 8, r.y + 4, 16, DIM, GFX_LEFT, 0, buf);
+    if (model.edited) gfx_text(r.x + 128, r.y + 4, 16, YELLOW, GFX_LEFT, 0, "ZMIENIONE");
     if (model.patch.mono) gfx_text(r.x + 72, r.y + 4, 16, AMBER, GFX_LEFT, 0, "MONO");
     gfx_text(r.x + 8, r.y + 24, 24, C_WHITE, GFX_LEFT, 28, model.patch.name);
 }
@@ -209,8 +211,64 @@ void dMain(const Rect& r, int) {
     gfx_text(r.x + r.w / 2, r.y + 122, 16, !model.audioOk || !model.count || model.save == Model::Failed ? RED : OFF, GFX_CENTER, 0, t);
 }
 
+// ---- ARP ----
+constexpr int kStepY = 140, kVelH = 146, kTrY = kStepY + kVelH + 4, kHoldY = kTrY + 36, kStepW = 45;
+Rect modeR(int i)  { return {int16_t(76 + (i % 5) * 98), int16_t(62 + (i / 5) * 37), 95, 34}; }
+Rect stepR(int i)  { return {int16_t(78 + i * kStepW), kStepY, kStepW - 3, 218}; }
+Rect knobR(int i)  { return {int16_t(76 + i * 90), 388, 88, 88}; }
+constexpr Rect kArpOn{570, 62, 112, 34}, kLatch{686, 62, 114, 34}, kRestore{570, 99, 230, 34};
+bool usesPattern() { return model.patch.arp.mode == mon::ArpMode::Step || model.patch.arp.mode == mon::ArpMode::Chord; }
+bool usesStepVel() { return model.patch.arp.velSource >= mon::VelocitySource::Step; }
+void button(const Rect& r, const char* t, bool on, uint16_t c, uint16_t dark) { box(r, on ? dark : BG, on ? c : LINE); label(r, t, 16, on ? c : DIM); }
+void dMode(const Rect& r, int i) { button(r, kMode[i], int(model.patch.arp.mode) == i, AMBER, DARKA); }
+void dArpOn(const Rect& r, int) { button(r, model.patch.arpOn ? "ARP ON" : "ARP OFF", model.patch.arpOn, GREEN, DARKG); }
+void dLatch(const Rect& r, int) { button(r, "HOLD", model.patch.arp.hold, CYAN, 0x1A2B); }
+void dRestore(const Rect& r, int) { box(r, PANEL, LINE); label(r, "PRZYWRÓĆ Z BANKU", 16, TEXT); }
+void dStep(const Rect& r, int i) {
+    const mon::ArpParams& a = model.patch.arp; const mon::ArpStep& s = a.pattern[i];
+    const bool used = i < a.steps, play = used && i == engine::arpStep(), pat = used && usesPattern(), vel = used && usesStepVel();
+    gfx_rect(r.x, r.y, r.w, r.h, BG);
+    gfx_rect(r.x, r.y, r.w, kVelH, PANEL); gfx_frame(r.x, r.y, r.w, kVelH, 1, play ? C_WHITE : i % 4 == 0 ? OFF : LINE);
+    const int h = (kVelH - 4) * s.velocity / 127;
+    gfx_rect(r.x + 2, r.y + kVelH - 2 - h, r.w - 4, h, play && vel ? C_WHITE : vel ? AMBER : 0x4A49);
+    snprintf(buf, sizeof buf, "%d", i + 1); gfx_text(r.x + r.w / 2, r.y + 4, 16, play ? C_WHITE : used ? DIM : OFF, GFX_CENTER, 0, buf);
+    if (vel && s.velocity == 0) gfx_text(r.x + r.w / 2, r.y + kVelH - 22, 16, DIM, GFX_CENTER, 0, "-");
+    const Rect t{r.x, int16_t(kTrY), r.w, 33}, d{r.x, int16_t(kHoldY), r.w, 28};
+    box(t, PANEL, LINE); if (s.transpose) snprintf(buf, sizeof buf, "%+d", s.transpose); else strcpy(buf, "0");
+    label(t, buf, 16, !pat ? OFF : s.transpose ? C_WHITE : DIM);
+    box(d, s.hold ? (pat ? CYAN : 0x4A49) : PANEL, LINE); if (s.hold) label(d, "H", 16, BG);
+}
+void dArpHint(const Rect& r, int) {
+    gfx_rect(r.x, r.y, r.w, r.h, BG);
+    const char* t = !model.patch.arpOn ? "Arpeggiator jest wyłączony" : !usesPattern() && !usesStepVel() ? "Kroki są nieaktywne: transpozycja i hold działają w Step i Chord, a velocity przy VELO = STEP"
+        : !usesPattern() ? "Transpozycja i hold działają w trybach Step i Chord" : !usesStepVel() ? "Velocity z kroków działa przy VELO = STEP, ST*KEY lub ST*HLD" : "Velocity 0 = pauza.  H = nuta trwa do następnego kroku";
+    gfx_text(r.x + 4, r.y + 2, 16, DIM, GFX_LEFT, 0, t);
+}
+void dKnob(const Rect& r, int k) {
+    static const char* const name[8] = {"TIME", "GATE", "OCTAVE", "WRAP", "SWING", "VELO", "STEPS", "TRANSP"};
+    static const char* const src[5] = {"KEY", "HOLD", "STEP", "ST*KEY", "ST*HLD"};
+    const mon::ArpParams& a = model.patch.arp; const float v = engine::arp(model.patch, k);
+    box(r, PANEL, LINE); gfx_text(r.x + r.w / 2, r.y + 8, 16, DIM, GFX_CENTER, 0, name[k]);
+    switch (k) {
+    case engine::ArpTime:
+        if (a.rateSeconds > 0.f) snprintf(buf, sizeof buf, "%dms", int(a.rateSeconds * 1000.f + .5f));
+        else { const int i = int(v * 18.f + .5f); const int d = 1 << (i / 3 + (i % 3 == 1)); snprintf(buf, sizeof buf, "1/%d%s", d, i % 3 == 1 ? "D" : i % 3 == 2 ? "T" : ""); }
+        break;
+    case engine::ArpGate:   snprintf(buf, sizeof buf, "%d%%", int(a.gate * 100.f + .5f)); break;
+    case engine::ArpOctave: snprintf(buf, sizeof buf, "%d", a.octaves); break;
+    case engine::ArpWrap:   if (a.wrap) snprintf(buf, sizeof buf, "%d", a.wrap); else strcpy(buf, "OFF"); break;
+    case engine::ArpSwing:  snprintf(buf, sizeof buf, "%d%%", int(a.swing * 300.f + .5f)); break;
+    case engine::ArpVelo:   strcpy(buf, src[int(a.velSource)]); break;
+    case engine::ArpSteps:  snprintf(buf, sizeof buf, "%d", a.steps); break;
+    default:                snprintf(buf, sizeof buf, a.transpose ? "%+d" : "%d", a.transpose); break;
+    }
+    const int size = strlen(buf) > 6 || (k == engine::ArpVelo && strlen(buf) > 4) ? 16 : 24;
+    gfx_text(r.x + r.w / 2, r.y + 34 + (24 - size) / 2, size, TEXT, GFX_CENTER, 0, buf);
+    gfx_rect(r.x + 6, r.y + r.h - 16, r.w - 12, 6, LINE); gfx_rect(r.x + 6, r.y + r.h - 16, int(float(r.w - 12) * v), 6, AMBER);
+}
+
 constexpr Rect kPrev{0, 0, 60, 56}, kName{62, 0, 420, 56}, kNext{484, 0, 60, 56};
-Rect navR(int i)    { return {0, int16_t(64 + i * 80), 70, 74}; }
+Rect navR(int i)    { return {0, int16_t(64 + i * 69), 70, 64}; }
 Rect paramR(int i)  { return {int16_t(76 + i * 90), 326, 88, 60}; }
 Rect switchR(int i) { return {int16_t(76 + i * 90), 284, 88, 38}; }
 Rect rowR(int i)    { return {int16_t(76 + (i / kRows) * 364), int16_t(110 + (i % kRows) * 37), 358, 35}; }
@@ -220,7 +278,7 @@ int build(Widget* w) {
     int n = 0;
     auto add = [&](Rect r, Draw d, int a) { w[n++] = {r, d, a}; };
     add(kPrev, dArrow, -1); add(kName, dName, 0); add(kNext, dArrow, 1); add({548, 0, 110, 56}, dTempo, 0); add({662, 0, 138, 56}, dCpu, 0);
-    for (int i = 0; i < 5; ++i) add(navR(i), dNav, i);
+    for (int i = 0; i < 6; ++i) add(navR(i), dNav, i);
     if (model.page == 0) {
         for (int i = 0; i < 4; ++i) add({int16_t(76 + (i % 2) * 180), int16_t(62 + (i / 2) * 74), 176, 72}, dOsc, i);
         for (int i = 0; i < 2; ++i) add({436, int16_t(62 + i * 74), 184, 72}, dFilter, i);
@@ -232,27 +290,39 @@ int build(Widget* w) {
     } else if (model.page == 1) {
         for (int i = 0; i < 6; ++i) add(bankR(i), dBank, i);
         for (int i = 0; i < kPerPage; ++i) add(rowR(i), dRow, i);
-    } else if (model.page == 4) {
+    } else if (model.page == kPageArp) {
+        for (int i = 0; i < 10; ++i) add(modeR(i), dMode, i);
+        add(kArpOn, dArpOn, 0); add(kLatch, dLatch, 0); add(kRestore, dRestore, 0);
+        for (int i = 0; i < 16; ++i) add(stepR(i), dStep, i);
+        add({76, 362, 724, 22}, dArpHint, 0);
+        for (int i = 0; i < 8; ++i) add(knobR(i), dKnob, i);
+    } else if (model.page == kPageMidi) {
         add({76, 62, 724, 34}, dMidiHead, 0);
         for (int i = 0; i < 2; ++i) add({76, int16_t(96 + i * 24), 724, 24}, dUsbDevice, i);
         for (int i = 0; i < kLogRows; ++i) add({76, int16_t(150 + i * 24), 724, 24}, dMidiRow, i);
     } else add({76, 62, 724, 418}, dInfo, 0);
     return n;
 }
-constexpr int kMaxW = 48;
+constexpr int kMaxW = 64;
 uint32_t seen[2][kMaxW]; int seenPage[2] = {-1, -1}; const uint16_t* fbs[2];
 
-struct Finger { bool on; int zone, arg; int x0, y0; float v0; } fingers[BOARD_TOUCH_MAX];
+int stepAt(int x) { const int i = (x - 78) / kStepW; return i < 0 ? 0 : i > 15 ? 15 : i; }
+void paintVel(int x, int y) {                    // malowanie palcem po slupkach; sam dol = pauza
+    int v = (kStepY + kVelH - 4 - y) * 127 / (kVelH - 14); v = v < 4 ? 0 : v > 127 ? 127 : v;
+    const int s = stepAt(x); if (model.patch.arp.pattern[s].velocity != v) editStep(s, engine::StepVelocity, v);
+}
+struct Finger { bool on; int zone, arg; int x0, y0; float v0; int px, py; } fingers[BOARD_TOUCH_MAX];
 
 void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klawisz, 3 = main out
-    Finger& f = fingers[k]; f = {true, 0, 0, x, y, 0.f}; keyDown[k] = -1;
+    Finger& f = fingers[k]; f = {true, 0, 0, x, y, 0.f, x, y}; keyDown[k] = -1;
     if (kPrev.in(x, y)) { selectProgram(model.program - 1); return; }
     if (kNext.in(x, y)) { selectProgram(model.program + 1); return; }
-    for (int i = 0; i < 5; ++i) if (navR(i).in(x, y)) {
-        if (i == 3) engine::push(Ev::Panic); else { model.page = i; if (i == 1) model.bankPage = model.program / kPerPage; }
+    for (int i = 0; i < 6; ++i) if (navR(i).in(x, y)) {
+        if (kNav[i].page < 0) engine::push(Ev::Panic); else { model.page = kNav[i].page; if (model.page == kPageBank) model.bankPage = model.program / kPerPage; }
         return;
     }
     if (model.page == 0) {
+        if (y >= 210 && y < 280 && x >= 76) { model.page = kPageArp; return; }      // dotkniecie panelu arpeggiatora
         if (kMain.in(x, y)) { f.zone = 3; f.v0 = float(model.mainDb); return; }
         for (int i = 0; i < 8; ++i) {
             if (switchR(i).in(x, y)) { editSwitch(i, !engine::sw(model.patch, i)); return; }
@@ -261,6 +331,17 @@ void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klaw
         if (x >= 752 && y >= kKeysY) { const int o = model.octave + (y < kKeysY + 44 ? 12 : -12); if (o >= 12 && o <= 96) model.octave = o; return; }
         const int n = keyAt(x, y);
         if (n >= 0) { f.zone = 2; keyDown[k] = n; engine::push(Ev::NoteOn, uint8_t(n), 100.f); }
+    } else if (model.page == kPageArp) {
+        for (int i = 0; i < 10; ++i) if (modeR(i).in(x, y)) { editArp(engine::ArpModeSel, float(i)); return; }
+        if (kArpOn.in(x, y)) { editSwitch(engine::SwArp, !model.patch.arpOn); return; }
+        if (kLatch.in(x, y)) { editArp(engine::ArpLatch, model.patch.arp.hold ? 0.f : 1.f); return; }
+        if (kRestore.in(x, y)) { restoreArp(); return; }
+        for (int i = 0; i < 8; ++i) if (knobR(i).in(x, y)) { f.zone = 7; f.arg = i; f.v0 = engine::arp(model.patch, i); return; }
+        if (x < 78 || y < kStepY || y >= kHoldY + 28) return;
+        const int s = f.arg = stepAt(x); const mon::ArpStep& st = model.patch.arp.pattern[s];
+        if (y < kStepY + kVelH) { f.zone = 4; paintVel(x, y); }
+        else if (y < kHoldY) { f.zone = 5; f.v0 = float(st.transpose); }
+        else { f.zone = 6; f.v0 = st.hold ? 0.f : 1.f; editStep(s, engine::StepHold, int(f.v0)); }
     } else if (model.page == 1) {
         for (int i = 0; i < 6; ++i) if (bankR(i).in(x, y)) {
             const int last = model.count ? (model.count - 1) / kPerPage : 0;
@@ -277,6 +358,22 @@ void move(int k, int x, int y) {
         editParam(f.arg, v < 0.f ? 0.f : v > 1.f ? 1.f : v);
     } else if (f.zone == 3) {                     // suwak idzie za palcem, samo dotkniecie nic nie zmienia
         editMain(int(f.v0 + float(x - f.x0) * float(1 - kMainMin) / float(kMain.w - 24) + 100.5f) - 100);
+    } else if (f.zone == 4) {                     // szybki ruch nie omija krokow po drodze
+        const int a = stepAt(f.px), b = stepAt(x), d = b > a ? 1 : -1;
+        for (int s = a; s != b; s += d) paintVel(78 + s * kStepW + kStepW / 2, f.py + (y - f.py) * (s - a) / (b - a));
+        paintVel(x, y); f.px = x; f.py = y;
+    }
+    else if (f.zone == 5) {                       // 9 pikseli = polton, w gore lub w prawo
+        int t = int(f.v0) + ((f.y0 - y) + (x - f.x0)) / 9; t = t < -24 ? -24 : t > 24 ? 24 : t;
+        if (t != model.patch.arp.pattern[f.arg].transpose) editStep(f.arg, engine::StepTranspose, t);
+    } else if (f.zone == 6) {
+        const int b = stepAt(x), a = stepAt(f.px), d = b > a ? 1 : -1; f.px = x;
+        for (int s = a;; s += d) { if (model.patch.arp.pattern[s].hold != (f.v0 > 0.5f)) editStep(s, engine::StepHold, int(f.v0)); if (s == b) break; }
+    } else if (f.zone == 7) {
+        float v = f.v0 + float((f.y0 - y) + (x - f.x0)) / 250.f; v = v < 0.f ? 0.f : v > 1.f ? 1.f : v;
+        mon::Patch& p = model.patch; const float was = engine::arp(p, f.arg); mon::ArpParams keep = p.arp;
+        engine::setArp(p, f.arg, v); const bool same = engine::arp(p, f.arg) == was; p.arp = keep;
+        if (!same) editArp(f.arg, v);             // pokretla skokowe wysylaja tylko prawdziwe zmiany
     } else if (f.zone == 2) {
         const int n = keyAt(x, y);
         if (n != keyDown[k]) {

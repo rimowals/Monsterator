@@ -16,6 +16,7 @@ float rhythm(float whole, int i) {
 } // namespace
 
 float arpBeats(float v) { return rhythm(4.f, pick(v, 18)); }                                 // 1/1 .. 1/64
+float arpSeconds(float v) { return 0.2523f * std::exp(-4.387f * (v - 0.5f)); }                // zmierzone
 float lfoBeats(float v) { const int i = pick(v, 35); return i == 0 ? 48.f : rhythm(32.f, i - 1); }   // 8/1D .. 1/256T
 float delayBeats(float v) { return rhythm(2.f, 15 - pick(v, 15)); }                          // 1/64 .. 1/2
 
@@ -87,7 +88,7 @@ void decodePatch(const float* p, const char* name, Patch& o) {
     a.mode = ArpMode(pick(p[9], 9));
     a.octaves = uint8_t(pick(p[10], 3) + 1);
     a.rateBeats = arpBeats(p[11]);
-    a.rateSeconds = o.sync ? 0.f : 0.2523f * std::exp(-4.387f * (p[11] - 0.5f));   // zmierzone
+    a.rateSeconds = o.sync ? 0.f : arpSeconds(p[11]);
     a.velSource = VelocitySource(pick(p[12], 4));
     a.wrap = uint8_t(pick(p[13], 16));
     a.swing = p[243] * 2.f / 3.f;

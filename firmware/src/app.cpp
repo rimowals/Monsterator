@@ -24,6 +24,7 @@ volatile int wanted = -1;                    // program do wczytania (takze z pr
 volatile uint8_t bankMsb, bankLsb;
 volatile uint32_t notes, offs;
 struct Edit { volatile bool dirty; volatile float v; };
+Edit arpEdits[engine::ArpKnobs];             // nanoKONTROL na ekranie ARP
 Edit edits[engine::ParamCount];              // zmiany z MIDI do pokazania na ekranie
 volatile uint32_t clkCount, clkFirst, clkLastMs; volatile float clkBpm;
 volatile uint8_t clkFrom; volatile bool clkRun, clkAlive;
@@ -66,8 +67,8 @@ void setFromMidi(int i, uint8_t v) {
 
 const char* programName(int n) { static char s[37]; memcpy(s, kRecords[n].name, 36); s[36] = 0; return s; }
 void selectProgram(int n) { if (model.count) wanted = (n + model.count) % model.count; }
-void editParam(int i, float v) { engine::setParam(model.patch, i, v); engine::push(Ev::Param, uint8_t(i), v); }
-void editSwitch(int i, bool on) { engine::setSw(model.patch, i, on); engine::push(Ev::Switch, uint8_t(i), on ? 1.f : 0.f); }
+void editParam(int i, float v) { model.edited = true; engine::setParam(model.patch, i, v); engine::push(Ev::Param, uint8_t(i), v); }
+void editSwitch(int i, bool on) { model.edited = true; engine::setSw(model.patch, i, on); engine::push(Ev::Switch, uint8_t(i), on ? 1.f : 0.f); }
 
 MidiLog midiLog[kMidiLog]; volatile uint32_t midiLogCount;
 extern "C" void app_midi_log(uint8_t from, uint8_t port, uint8_t st, uint8_t a, uint8_t b, bool used) {
@@ -82,6 +83,23 @@ extern "C" void app_usb_device(uint8_t idx, bool on, uint16_t vid, uint16_t pid,
     if (idx < 2) usbDevice[idx] = {on, hub, vid, pid, size, type, ports, speed};
 }
 uint32_t nowMs() { return HAL_GetTick(); }
+
+void editArp(int k, float v) { model.edited = true; engine::setArp(model.patch, k, v); engine::push(Ev::Arp, uint8_t(k), v); }
+void editStep(int step, int field, int v) {
+    const int sf = step | field << 4;
+    model.edited = true; engine::setStep(model.patch, sf, float(v)); engine::push(Ev::ArpStep, uint8_t(sf), float(v));
+}
+void restoreArp() {
+    static mon::Patch p;
+    if (model.count) mon::decodePatch(kRecords[model.program].raw, kRecords[model.program].name, p); else initPatch(p);
+    for (int k = 0; k < engine::ArpKnobs; ++k) editArp(k, engine::arp(p, k));
+    editArp(engine::ArpModeSel, engine::arp(p, engine::ArpModeSel));
+    for (int i = 0; i < 16; ++i) {
+        editStep(i, engine::StepVelocity, p.arp.pattern[i].velocity);
+        editStep(i, engine::StepTranspose, p.arp.pattern[i].transpose);
+        editStep(i, engine::StepHold, p.arp.pattern[i].hold);
+    }
+}
 
 extern "C" void app_usb_status(bool vbus, uint8_t devices, uint8_t midi) { model.vbus = vbus; model.usbDevices = devices; model.usbMidi = midi; }
 
@@ -104,7 +122,10 @@ extern "C" void app_midi(uint8_t from, uint8_t st, uint8_t a, uint8_t b) {
     if (from == MIDI_FROM_NANO1 || from == MIDI_FROM_NANO2) {           // fabryczna scena Korga
         if ((st & 0xF0u) != 0xB0u) return;
         const int k = int(a) - (from == MIDI_FROM_NANO2 ? 16 : 14);
-        if (k >= 0 && k < 8) { setFromMidi(k, b); return; }
+        if (k >= 0 && k < 8) {
+            if (model.page == kPageArp) { arpEdits[k].v = float(b) / 127.f; arpEdits[k].dirty = true; } else setFromMidi(k, b);
+            return;
+        }
         const int prev = from == MIDI_FROM_NANO2 ? 43 : 47;
         if (b && a == prev) selectProgram(model.program - 1);
         if (b && a == prev + 1) selectProgram(model.program + 1);
@@ -185,9 +206,10 @@ extern "C" void app_poll(void) {
     if (w >= 0 && w < model.count) {
         static mon::Patch p;
         mon::decodePatch(kRecords[w].raw, kRecords[w].name, p);
-        if (engine::load(p)) { model.patch = p; model.program = w; if (wanted == w) wanted = -1; }
+        if (engine::load(p)) { model.patch = p; model.program = w; model.edited = false; if (wanted == w) wanted = -1; }
     }
-    for (int i = 0; i < engine::ParamCount; ++i) if (edits[i].dirty) { edits[i].dirty = false; engine::setParam(model.patch, i, edits[i].v); }
+    for (int i = 0; i < engine::ParamCount; ++i) if (edits[i].dirty) { edits[i].dirty = false; engine::setParam(model.patch, i, edits[i].v); model.edited = true; }
+    for (int k = 0; k < engine::ArpKnobs; ++k) if (arpEdits[k].dirty) { arpEdits[k].dirty = false; editArp(k, arpEdits[k].v); }
 
     static uint32_t last;
     const uint32_t now = HAL_GetTick();

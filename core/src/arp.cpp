@@ -131,6 +131,7 @@ void Arpeggiator::tick(double t, uint32_t frame, NoteSink& out) {
     const double len = stepLength();
     const int steps = p_.steps < 1 ? 1 : (p_.steps > 16 ? 16 : p_.steps);
     const ArpStep& st = p_.pattern[stepIdx_ % steps];
+    shown_ = stepIdx_ % steps;
 
     // Nastepny krok: siatka + swing na co drugim takcie.
     gridTime_ += len;

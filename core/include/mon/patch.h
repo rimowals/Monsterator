@@ -48,6 +48,7 @@ void decodePatch(const float* raw, const char* name, Patch& out);
 // Dlugosc okresu w cwiercnutach dla parametrow rytmicznych (Sync wlaczony).
 float lfoBeats(float v);
 float arpBeats(float v);
+float arpSeconds(float v);         // Sync wylaczony
 float delayBeats(float v);
 
 } // namespace mon

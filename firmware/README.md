@@ -36,6 +36,10 @@ Zegar MIDI: przy sygnale Start arpeggiator zaczyna wzór od początku i trzyma s
 Klawisz naciśnięty tuż po kroku gra od razu, później czeka na następny krok. Przy samym zegarze (EXT) gra od razu
 po naciśnięciu i nie rozjeżdża się z zegarem. Zegar bierze z jednego urządzenia naraz.
 
+Ekran ARP: słupki to velocity (można malować palcem, sam dół = pauza), pod nimi transpozycja (przeciąganie) i hold
+(dotknięcie). nanoKONTROL steruje tu ośmioma pokrętłami z dołu ekranu. Zmiany działają od razu, ale znikają po wybraniu
+innego brzmienia: zapisu własnych brzmień jeszcze nie ma.
+
 ## Pliki
 
 | Plik | Rola |

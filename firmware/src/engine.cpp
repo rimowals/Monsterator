@@ -89,6 +89,8 @@ void handle(const Msg& m) {
         default: break;
         }
         break;
+    case Ev::Arp:     engine::setArp(syn->live(), m.a, m.v); syn->applyArp(); break;
+    case Ev::ArpStep: engine::setStep(syn->live(), m.a, m.v); syn->applyArp(); break;
     case Ev::Panic:
         syn->allNotesOff();
         for (int i = 0; i < 128; ++i) held[i] = sustained[i] = false;
@@ -202,6 +204,8 @@ static bool* swPtr(Patch& p, int i) {
 }
 bool sw(const Patch& p, int i) { return *swPtr(const_cast<Patch&>(p), i); }
 void setSw(Patch& p, int i, bool on) { *swPtr(p, i) = on; }
+
+int arpStep() { return syn->arpStep(); }
 
 } // namespace engine
 

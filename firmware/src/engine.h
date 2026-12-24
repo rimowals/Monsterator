@@ -5,7 +5,7 @@
 
 namespace engine {
 
-enum class Ev : uint8_t { NoteOn, NoteOff, Bend, Mod, Touch, Sustain, Tempo, Param, Switch, Load, Panic, Clock };
+enum class Ev : uint8_t { NoteOn, NoteOff, Bend, Mod, Touch, Sustain, Tempo, Param, Switch, Load, Panic, Clock, Arp, ArpStep };
 enum ClockMsg : uint8_t { Pulse, Start, Continue, Stop, Lost, Locate };   // Locate: v = szesnastki
 enum Param : uint8_t { Cutoff, Reso, Attack, Decay, Release, LfoGain, DelayWet, ReverbWet, ParamCount, Volume = 32 };
 enum Switch : uint8_t { SwArp, SwDist, SwPhaser, SwChorus, SwEq, SwDelay, SwReverb, SwComp, SwitchCount };
@@ -15,6 +15,7 @@ void push(Ev e, uint8_t a = 0, float v = 0);   // z petli glownej i z przerwan
 bool load(const mon::Patch& p);                // false: poprzednie brzmienie jeszcze nie przejete
 
 struct Stats { float load, peak, limiter; int voices, limit; uint32_t underruns; };
+int arpStep();                                 // grany krok albo -1
 Stats stats();                                 // peak = najwyzsze od poprzedniego odczytu
 
 struct Bench { float osc1, osc2, osc8, filter, heavyNote, fxAll, tableMs; };   // cykle na probke stereo
@@ -24,5 +25,12 @@ float param(const mon::Patch& p, int i);       // 0..1
 void  setParam(mon::Patch& p, int i, float v);
 bool  sw(const mon::Patch& p, int i);
 void  setSw(mon::Patch& p, int i, bool on);
+
+// Arpeggiator. Osiem pokretel (0..1) jak na ekranie ARP, tryb i hold osobno.
+enum ArpKnob : uint8_t { ArpTime, ArpGate, ArpOctave, ArpWrap, ArpSwing, ArpVelo, ArpSteps, ArpTransp, ArpKnobs, ArpModeSel = 16, ArpLatch };
+enum StepField : uint8_t { StepVelocity, StepTranspose, StepHold };           // Ev::ArpStep: a = krok | pole << 4
+float arp(const mon::Patch& p, int k);
+void  setArp(mon::Patch& p, int k, float v);
+void  setStep(mon::Patch& p, int stepAndField, float v);
 
 } // namespace engine
