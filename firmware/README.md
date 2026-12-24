@@ -32,6 +32,9 @@ MIDI: Bank Select (CC0 lub CC32: 0–3 = A–D, 4 = własne) i Program Change, p
 CC74 cutoff, CC71 rezonans, CC73/75/72 attack/decay/release, CC76 LFO1, CC94 delay, CC91 reverb, MIDI Clock.
 nanoKONTROL (scena fabryczna): 8 gałek = 8 pokręteł z ekranu, poprzedni/następny utwór = zmiana brzmienia.
 
+LISTEN CHANNEL na ekranie MIDI: OMNI (domyślnie) albo jeden kanał 1–16, zapamiętywany na płytce. Dotyczy nut, pitch bend,
+CC, aftertouch i Program Change. Kontrolki przypisane w LEARN, nanoKONTROL i zegar działają niezależnie od niego.
+
 Zegar MIDI: przy sygnale Start arpeggiator zaczyna wzór od początku i trzyma się siatki sekwencera (na ekranie PLAY).
 Klawisz naciśnięty tuż po kroku gra od razu, później czeka na następny krok. Przy samym zegarze (EXT) gra od razu
 po naciśnięciu i nie rozjeżdża się z zegarem. Zegar bierze z jednego urządzenia naraz.
@@ -70,7 +73,7 @@ na wartość 64 i większą, więc guzik CC ustaw jako chwilowy (momentary).
 | `src/engine.cpp` | kolejka zdarzeń, render w PendSV, pomiar obciążenia, automatyczny limit głosów |
 | `src/app.cpp` | start, bank, MIDI, pętla główna |
 | `src/ui.cpp` | ekrany PLAY, EDIT, ARP, BANK, SAVE, INFO, MIDI |
-| `src/settings.c` | wewnętrzna flash: głośność MAIN OUT (0x0800E000), mapa MIDI i ulubione (0x0800A000–0x0800DFFF); Boot kończy się wcześniej |
+| `src/settings.c` | wewnętrzna flash: głośność MAIN OUT (0x0800E000), mapa MIDI, ulubione i listen channel (0x0800A000–0x0800DFFF); Boot kończy się wcześniej |
 | `src/user_bank.cpp`, `midi_map.cpp` | własne brzmienia na karcie SD, przypisania MIDI learn |
 | `src/audio.c`, `board.c`, `usb_host.c`, `port/` | sterowniki z SeqH7 |
 | `vendor/` | HAL i CMSIS (ST, ARM), FatFs, TinyUSB z poprawką w `hcd_dwc2.c` (szukaj „Monsterator”) |

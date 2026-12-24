@@ -83,6 +83,12 @@ bool isFavorite(int n) { return n >= 0 && n < kPrograms && (favs[n / 32] >> (n %
 void toggleFavorite(int n) { if (n < 0 || n >= kPrograms) return; favs[n / 32] = favs[n / 32] ^ 1u << (n % 32); favDirty = true; favChanged = HAL_GetTick(); }
 int favorites() { int c = 0; for (int i = 0; i < kPrograms; ++i) if (!favs[i / 32]) i |= 31; else c += isFavorite(i) && programUsed(i); return c; }
 void setFavOnly(bool on) { model.favOnly = on; favDirty = true; favChanged = HAL_GetTick(); }
+void setListen(int ch) {
+    if (ch < 0 || ch > 16 || ch == model.listen) return;
+    model.listen = uint8_t(ch); favDirty = true; favChanged = HAL_GetTick();
+    engine::push(Ev::Panic);                                              // note off ze starego kanalu juz nie dojdzie
+    engine::push(Ev::Bend, 0, 0.f); engine::push(Ev::Mod, 0, 0.f); engine::push(Ev::Touch, 0, 0.f);
+}
 void stepProgram(int d) {
     const int from = wanted >= 0 ? wanted : model.program;
     // Na ekranie BANK strzalki ida po liscie, wszedzie indziej moga skakac po ulubionych. Bez ulubionych: po wszystkich.
@@ -128,7 +134,7 @@ static bool saveMap() {
     memset(m, 0, sizeof m); memset(old, 0, sizeof old);
     for (int i = 0; i < midimap::Total; ++i) m[i] = midimap::map[i];
     for (int i = 0; i < kPrograms / 32; ++i) m[midimap::Total + i] = favs[i];
-    m[midimap::Total + kPrograms / 32] = model.favOnly;
+    m[midimap::Total + kPrograms / 32] = uint32_t(model.favOnly) | uint32_t(model.listen) << 8;
     const bool had = settings_load_map(old);
     return (had && memcmp(m, old, sizeof m) == 0) || settings_save_map(m);
 }
@@ -188,6 +194,8 @@ static bool mapMidi(uint8_t from, uint8_t port, uint8_t st, uint8_t a, uint8_t b
 }
 extern "C" void app_midi_event(uint8_t from, uint8_t port, uint8_t st, uint8_t a, uint8_t b, bool use) {
     const bool mapped = st <= 0xF0u && mapMidi(from, port, st, a & 0x7Fu, b & 0x7Fu);
+    // Listen channel dotyczy grania. Kontrolki z LEARN maja wlasny kanal, nanoKONTROL to pulpit, zegar nie ma kanalu.
+    if (use && st < 0xF0u && model.listen && (st & 15u) + 1u != model.listen && from != MIDI_FROM_NANO1 && from != MIDI_FROM_NANO2) use = false;
     logMidi(from, port, st, a, b, use || mapped);
     if (use && !mapped && st != 0xF0u) playMidi(from, st, a, b);
 }
@@ -296,7 +304,9 @@ extern "C" void app_init(void) {
     if (settings_load_map(map)) {
         for (int i = 0; i < midimap::Total; ++i) midimap::map[i] = map[i];
         for (int i = 0; i < kPrograms / 32; ++i) favs[i] = map[midimap::Total + i];
-        model.favOnly = map[midimap::Total + kPrograms / 32] & 1u;
+        const uint32_t flags = map[midimap::Total + kPrograms / 32];
+        model.favOnly = flags & 1u;
+        model.listen = (flags >> 8 & 31u) <= 16u ? uint8_t(flags >> 8 & 31u) : uint8_t(0);
     }
     user::init(static_cast<uint8_t*>(board_psram()) + (4u << 20));
     engine::load(model.patch);

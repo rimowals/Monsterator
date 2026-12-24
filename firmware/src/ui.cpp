@@ -222,8 +222,14 @@ void dInfo(const Rect& r, int) {
     snprintf(buf, sizeof buf, "%u / %u / %u", unsigned(model.usbXact), unsigned(model.usbToggle), unsigned(model.dinErrors)); line("Błędy MIDI: USB / powtórki / DIN", buf, model.usbXact + model.usbToggle + model.dinErrors ? YELLOW : TEXT);
 }
 
-// Podglad MIDI: najnowsze na gorze. Odrzucone (inne porty niz 1) sa przygaszone.
-constexpr int kLogRows = 13;
+// Podglad MIDI: najnowsze na gorze. Odrzucone (inne porty niz 1, inny kanal) sa przygaszone.
+constexpr int kLogRows = 11;
+Rect listenR(int i) { return i ? Rect{int16_t(116 + i * 40), 98, 38, 42} : Rect{76, 98, 76, 42}; }       // 0 = OMNI
+void dListen(const Rect& r, int i) {
+    const bool on = model.listen == i;
+    if (i) snprintf(buf, sizeof buf, "%d", i); else strcpy(buf, "OMNI");
+    box(r, on ? AMBER : PANEL, on ? C_WHITE : LINE); label(r, buf, i ? 24 : 16, on ? BG : TEXT);
+}
 void dUsbDevice(const Rect& r, int i) {
     gfx_rect(r.x, r.y, r.w, r.h, BG);
     const UsbDevice d = usbDevice[i];
@@ -233,7 +239,7 @@ void dUsbDevice(const Rect& r, int i) {
 }
 void dMidiHead(const Rect& r, int) {
     gfx_rect(r.x, r.y, r.w, r.h, BG);
-    gfx_text(r.x + 12, r.y + 4, 24, AMBER, GFX_LEFT, 0, "PODGLĄD MIDI");
+    gfx_text(r.x + 12, r.y + 4, 24, AMBER, GFX_LEFT, 0, "LISTEN CHANNEL");
     snprintf(buf, sizeof buf, "wł. %u   wył. %u   błędy %u/%u/%u", unsigned(model.midiSeen), unsigned(model.midiOff), unsigned(model.usbXact), unsigned(model.usbToggle), unsigned(model.dinErrors));
     gfx_text(r.x + r.w - 8, r.y + 10, 16, DIM, GFX_RIGHT, 0, buf);
 }
@@ -744,8 +750,9 @@ int build(Widget* w) {
         add(kShift, dEditKey, 0); add(kSpace, dEditKey, 1); add(kDel, dEditKey, 2); add(kClear, dEditKey, 3); add(kCancel, dCancel, 0); add(kStore, dStore, 0);
     } else if (model.page == kPageMidi) {
         add({76, 62, 724, 34}, dMidiHead, 0);
-        for (int i = 0; i < 2; ++i) add({76, int16_t(96 + i * 24), 724, 24}, dUsbDevice, i);
-        for (int i = 0; i < kLogRows; ++i) add({76, int16_t(150 + i * 24), 724, 24}, dMidiRow, i);
+        for (int i = 0; i < 2; ++i) add({76, int16_t(144 + i * 24), 724, 24}, dUsbDevice, i);
+        for (int i = 0; i < 17; ++i) add(listenR(i), dListen, i);
+        for (int i = 0; i < kLogRows; ++i) add({76, int16_t(200 + i * 24), 724, 24}, dMidiRow, i);
     } else add({76, 62, 724, 418}, dInfo, 0);
     return n;
 }
@@ -843,6 +850,7 @@ void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klaw
         return;
     }
     if (model.page == kPageSave) { saveDown(x, y); return; }
+    if (model.page == kPageMidi) { for (int i = 0; i < 17; ++i) if (listenR(i).in(x, y)) setListen(i); return; }
     if (model.page == kPageEdit) { if (!keysDown(k, x, y)) editDown(f, x, y); return; }
     if (model.page == 0) {
         for (int i = 0; i < 4; ++i) if (oscR(i).in(x, y)) { model.page = kPageEdit; model.editTab = kTabOsc; model.editOsc = i; return; }

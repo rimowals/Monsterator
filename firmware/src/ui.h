@@ -23,7 +23,8 @@ struct Model {                       // stan petli glownej, pokazywany na ekrani
     bool edited = false;             // brzmienie zmienione od wczytania
     int editTab = 0, editOsc = 0, editEnv = 0, editLfo = 0, editFx = 0; bool initAsk = false;      // ekran EDIT
     int octave = 48;                 // najnizsza nuta klawiatury ekranowej
-    int page = 0, bankPage = 0; volatile bool favOnly = false;      // strzalki tylko po ulubionych (poza BANK)
+    int page = 0, bankPage = 0; volatile uint8_t listen = 0;     // kanal MIDI: 0 = OMNI, 1..16
+    volatile bool favOnly = false;      // strzalki tylko po ulubionych (poza BANK)
     int mainDb = -20; enum Save : uint8_t { Saved, Pending, Failed } save = Saved;
 };
 extern Model model;
@@ -48,6 +49,7 @@ bool isFavorite(int n);
 void toggleFavorite(int n);
 int  favorites();                     // ile da sie teraz wybrac
 void setFavOnly(bool on);
+void setListen(int channel);          // 0 = OMNI
 bool programUsed(int n);
 void programCode(int n, char* out);   // "A 001" .. "U 128"
 void openSave(int slot);              // -1: zaproponuj miejsce
