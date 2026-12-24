@@ -21,6 +21,8 @@ public:
     void release();
     void kill() { cut(); on_ = fading_ = false; fade_ = 1.f; note_ = -1; amp_[0].reset(); amp_[1].reset(); }
     // Ostatnia wartosc ucietego glosu; silnik wygasza ja w ok. 3 ms zamiast skoku do zera.
+    // Zmiana brzmienia w trakcie nuty; jump: stara wartosc cichnie w tle, nowa wchodzi w ok. 3 ms.
+    void refresh(const Patch& p, bool jump);
     void takeCut(float& l, float& r) { l += cut_[0]; r += cut_[1]; cut_[0] = cut_[1] = 0.f; }
     void render(const Patch& p, float* l, float* r, int n, const struct Controllers& c, float bpm, const float* freeLfo);
     int note() const { return note_; }
@@ -46,7 +48,7 @@ private:
     int note_ = -1;
     uint32_t seed_ = 1;
     bool gate_ = false, on_ = false, fading_ = false;
-    float fade_ = 1.f;
+    float fade_ = 1.f, rise_ = 1.f;
 };
 
 struct Controllers { float bend = 0.f, modWheel = 0.f, aftertouch = 0.f; };   // -1..1, 0..1, 0..1
@@ -70,6 +72,7 @@ public:
     Patch& live() { return p_; }                         // zmiany podczas grania (ten sam watek co render)
     void applyArp()  { arp_.params() = p_.arp; }
     void applyLive() { fx_.set(p_.fx); arp_.params() = p_.arp; }
+    void applyVoices(bool jump) { for (auto& v : v_) if (v.active()) v.refresh(p_, jump); }
     int arpStep() const { return p_.arpOn ? arp_.currentStep() : -1; }
     Controllers controllers;
     MidiClock clock;

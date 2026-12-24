@@ -63,7 +63,8 @@ void handle(const Msg& m) {
     case Ev::Tempo:   syn->setTempo(m.v); break;
     case Ev::Param:
         if (m.a == engine::Volume) { volume = m.v; break; }
-        engine::setParam(syn->live(), m.a, m.v); syn->applyLive();
+        engine::setParam(syn->live(), m.a, m.v);
+        if (m.a >= engine::Attack && m.a <= engine::Release) syn->applyVoices(false); else syn->applyLive();
         break;
     case Ev::Switch:
         if (m.a == engine::SwArp) {                       // przelaczenie arpeggiatora: bez wiszacych nut
@@ -91,6 +92,12 @@ void handle(const Msg& m) {
         break;
     case Ev::Arp:     engine::setArp(syn->live(), m.a, m.v); syn->applyArp(); break;
     case Ev::ArpStep: engine::setStep(syn->live(), m.a, m.v); syn->applyArp(); break;
+    case Ev::Raw: {
+        const Edit e = setRaw(syn->live(), m.a, m.v);
+        if (e == Edit::Smooth || e == Edit::Jump) syn->applyVoices(e == Edit::Jump);
+        else if (e == Edit::Reset) { syn->allNotesOff(); for (bool& h : held) h = false; }
+        break;
+    }
     case Ev::Panic:
         syn->allNotesOff();
         for (int i = 0; i < 128; ++i) held[i] = sustained[i] = false;

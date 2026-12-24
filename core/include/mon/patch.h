@@ -44,6 +44,10 @@ struct Patch {
 constexpr int kRawParams = 244;
 // Rozkodowanie 244 surowych wartosci z banku (mapa: docs/PARAMETERS.md).
 void decodePatch(const float* raw, const char* name, Patch& out);
+// Zmiana jednej wartosci (oscylatory, filtry, obwiednie, glos, modulacje z obwiedni). Wynik jak po pelnym rozkodowaniu.
+// Zwraca, czego wymagaja brzmiace glosy.
+enum class Edit : uint8_t { None, Live, Smooth, Jump, Reset };   // Live: nic, Smooth: odswiez, Jump: odswiez bez trzasku, Reset: ucisz
+Edit setRaw(Patch& p, int index, float v);
 
 // Dlugosc okresu w cwiercnutach dla parametrow rytmicznych (Sync wlaczony).
 float lfoBeats(float v);

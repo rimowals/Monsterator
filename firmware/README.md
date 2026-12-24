@@ -40,6 +40,11 @@ Ekran ARP: słupki to velocity (można malować palcem, sam dół = pauza), pod 
 (dotknięcie). nanoKONTROL steruje tu ośmioma pokrętłami z dołu ekranu. Zmiany działają od razu, ale znikają po wybraniu
 innego brzmienia, jeśli ich nie zapiszesz.
 
+Ekran EDIT: OSC (cztery oscylatory), FILTER, ENV (dwie obwiednie głośności i dwie modulacji z celami), VOICE (miks,
+polifonia, mono, portamento, zakres pitch bend). Dotknięcie oscylatora lub filtra na PLAY otwiera jego edycję.
+Przeciągaj w górę lub w prawo; dwa dotknięcia zerują pola z zerem pośrodku. PHASE działa tylko z RETRIG.
+INIT zaczyna od pustego brzmienia: jedna piła, otwarty filtr, bez efektów.
+
 **SAVE** zapisuje bieżące brzmienie w banku USER (U 001–128) na karcie SD (FAT32 lub FAT16): plik `MONSTER/U001.MON`
 i następne. Bank fabryczny się nie zmienia. Nowy plik zastępuje stary dopiero po sprawdzeniu odczytem. Brzmienia
 wczytują się po włożeniu karty. Wolne miejsce na ekranie BANK > USER też otwiera zapis.
@@ -56,7 +61,7 @@ na wartość 64 i większą, więc guzik CC ustaw jako chwilowy (momentary).
 |---|---|
 | `src/engine.cpp` | kolejka zdarzeń, render w PendSV, pomiar obciążenia, automatyczny limit głosów |
 | `src/app.cpp` | start, bank, MIDI, pętla główna |
-| `src/ui.cpp` | ekrany PLAY, ARP, BANK, SAVE, INFO, MIDI |
+| `src/ui.cpp` | ekrany PLAY, EDIT, ARP, BANK, SAVE, INFO, MIDI |
 | `src/settings.c` | wewnętrzna flash: głośność MAIN OUT (0x0800E000) i mapa MIDI (0x0800A000–0x0800DFFF); Boot kończy się wcześniej |
 | `src/user_bank.cpp`, `midi_map.cpp` | własne brzmienia na karcie SD, przypisania MIDI learn |
 | `src/audio.c`, `board.c`, `usb_host.c`, `port/` | sterowniki z SeqH7 |

@@ -119,4 +119,57 @@ void decodePatch(const float* p, const char* name, Patch& o) {
     f.rvDamp = p[142]; f.rvWet = p[143]; f.rvPredelayMs = 200.f * p[144]; f.rvSize = p[145]; f.rvWidth = p[146];
 }
 
+Edit setRaw(Patch& p, int i, float v) {
+    if (i >= 81 && i <= 128) {
+        OscParams& s = p.osc[(i - 81) / 12]; OscTune& t = p.tune[(i - 81) / 12];
+        switch ((i - 81) % 12) {
+        case 0:  s.detune = v; return Edit::Smooth;
+        case 1:  t.fine = 2.f * v - 1.f; return Edit::Live;
+        case 2:  s.invert = on(v); return Edit::Jump;
+        case 3:  t.note = pick(v, 14) - 7; return Edit::Live;
+        case 4:  t.octave = pick(v, 6) - 3; return Edit::Live;
+        case 5:  s.pan = 2.f * v - 1.f; return Edit::Live;
+        case 6:  s.phase = v; return Edit::Live;                      // faza i retrig licza sie od nastepnej nuty
+        case 7:  s.retrig = on(v); return Edit::Live;
+        case 8:  s.stereo = v; return Edit::Smooth;
+        case 9:  s.voices = uint8_t(pick(v, 8)); return Edit::Jump;
+        case 10: s.level = v; return Edit::Live;
+        default: s.wave = Wave(pick(v, 7)); return Edit::Jump;
+        }
+    }
+    if ((i >= 0 && i < 8) || (i >= 71 && i < 79)) {
+        EnvParams& e = i < 8 ? p.amp[i / 4] : p.modEnv[(i - 71) / 4];
+        switch ((i < 8 ? i : i - 71) % 4) { case 0: e.a = v; break; case 1: e.d = v; break; case 2: e.r = v; break; default: e.s = v; break; }
+        return Edit::Smooth;
+    }
+    if (i >= 42 && i < 54) {
+        const int f = (i - 42) / 6;
+        switch ((i - 42) % 6) {
+        case 0:  p.cutoff[f] = v; return Edit::Live;
+        case 1:  p.filter[f].drive = v; return Edit::Live;
+        case 2:  p.input[f] = uint8_t(pick(v, 2)); return Edit::Jump;
+        case 3:  p.reso[f] = v; return Edit::Live;
+        case 4:  p.filter[f].type = FilterType(pick(v, 3)); return Edit::Jump;
+        default: p.filter[f].slope24 = !on(v); return Edit::Jump;
+        }
+    }
+    if (i >= 197 && i <= 204) { p.mod[i - 197].amount = 20.f * v - 10.f; return Edit::Live; }
+    if (i >= 225 && i <= 240) { const int d = pick(v, 32); p.mod[i - 225].dst = d < int(ModDst::Count) ? ModDst(d) : ModDst::None; return Edit::Live; }
+    switch (i) {
+    case 54:  p.ctlCutoff = v; return Edit::Live;
+    case 55:  p.keyTrack = v; return Edit::Live;
+    case 56:  p.ctlReso = v; return Edit::Live;
+    case 57:  p.filter[0].warm = p.filter[1].warm = on(v); return Edit::Jump;
+    case 68:  p.mainVol = v; return Edit::Live;
+    case 69:  p.mix[0] = v; return Edit::Live;
+    case 70:  p.mix[1] = v; return Edit::Live;
+    case 80:  p.mono = on(v); return Edit::Reset;
+    case 138: p.bendRange = pick(v, 23) + 1; return Edit::Live;
+    case 139: p.polyphony = pick(v, 16) < 1 ? 1 : pick(v, 16); return Edit::Live;
+    case 140: p.portaAlways = on(v); return Edit::Live;
+    case 141: p.portaTime = 3.f * v * v * v * v * v; return Edit::Live;
+    default:  return Edit::None;
+    }
+}
+
 } // namespace mon

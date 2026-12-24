@@ -20,6 +20,7 @@ struct BankHeader { char magic[4]; uint32_t count, params, reserved; };
 const auto* const kHeader = reinterpret_cast<const BankHeader*>(0x71000000u);
 const auto* const kRecords = reinterpret_cast<const Record*>(0x71000010u);
 
+constexpr int kWantInit = -2;
 volatile int wanted = -1;                    // program do wczytania (takze z przerwania MIDI)
 volatile uint8_t bankMsb, bankLsb;
 volatile uint32_t notes, offs;
@@ -80,6 +81,8 @@ void stepProgram(int d) {
     for (int i = 0; i < kPrograms; ++i) { n = (n + d + kPrograms) % kPrograms; if (programUsed(n)) { wanted = n; return; } }
 }
 void editParam(int i, float v) { model.edited = true; engine::rawParam(model.raw, i, v); engine::setParam(model.patch, i, v); engine::push(Ev::Param, uint8_t(i), v); }
+void editRaw(int i, float v) { model.edited = true; model.raw[i] = v; (void)mon::setRaw(model.patch, i, v); engine::push(Ev::Raw, uint8_t(i), v); }
+void initPatch() { wanted = kWantInit; }
 void editSwitch(int i, bool on) { model.edited = true; engine::rawSwitch(model.raw, i, on); engine::setSw(model.patch, i, on); engine::push(Ev::Switch, uint8_t(i), on ? 1.f : 0.f); }
 
 void openSave(int slot) {
@@ -301,10 +304,16 @@ extern "C" void app_poll(void) {
     button = b;
 
     const int w = wanted;
-    if (w >= 0) {
+    if (w >= 0 || w == kWantInit) {
         static mon::Patch p; static float raw[engine::kRaw];
-        programRaw(w, raw); engine::decode(raw, programName(w), p);
-        if (engine::load(p)) { model.patch = p; memcpy(model.raw, raw, sizeof raw); model.program = w; model.edited = false; if (wanted == w) wanted = -1; }
+        if (w >= 0) programRaw(w, raw);
+        else {                                       // puste brzmienie: jedna pila, otwarty filtr, bez efektow
+            engine::rawInit(raw);
+            raw[81] = 0.f; raw[90] = 1.f / 8.f; raw[102] = 0.f;
+            raw[42] = 0.8f; raw[45] = 0.f; raw[2] = raw[6] = 0.2f; raw[220] = raw[224] = 0.f;
+        }
+        engine::decode(raw, w >= 0 ? programName(w) : "INIT", p);
+        if (engine::load(p)) { model.patch = p; memcpy(model.raw, raw, sizeof raw); model.program = w >= 0 ? w : -1; model.edited = w < 0; if (wanted == w) wanted = -1; }
     }
     for (int i = 0; i < engine::ParamCount; ++i) if (edits[i].dirty) { edits[i].dirty = false; const float v = edits[i].v; engine::rawParam(model.raw, i, v); engine::setParam(model.patch, i, v); model.edited = true; }
     for (int k = 0; k < engine::ArpKnobs; ++k) if (arpEdits[k].dirty) { arpEdits[k].dirty = false; editArp(k, arpEdits[k].v); }

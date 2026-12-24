@@ -6,7 +6,7 @@ namespace mon {
 namespace {
 inline float clamp(float x, float a, float b) { return x < a ? a : (x > b ? b : x); }
 inline float hzOf(float note) { return 440.f * std::exp2((note - 69.f) / 12.f); }
-constexpr float kFadeStep = 1.f / 384.f;
+constexpr float kFadeStep = 1.f / 384.f, kRiseStep = 1.f / 160.f;
 constexpr float kMaster = 0.468f;       // poziom pily przy pelnych suwakach (zmierzony)
 }
 
@@ -58,7 +58,7 @@ void Voice::start(const Patch& p, int note, int vel, float fromPitch, bool glide
     } else { pitch_ = target_; slope_ = 0.f; }
     if (legato && on_) return;
     const bool fresh = !on_;
-    fading_ = false; fade_ = 1.f;
+    fading_ = false; fade_ = rise_ = 1.f;
     cut();
     on_ = true;
     for (int i = 0; i < 4; ++i) { osc_[i].setParams(p.osc[i]); osc_[i].noteOn(); }
@@ -72,6 +72,12 @@ void Voice::start(const Patch& p, int note, int vel, float fromPitch, bool glide
         lfo_[i].start(seed_);
         lfoOut_[i] = lfoRateMod_[i] = lfoGainMod_[i] = 0.f;
     }
+}
+
+void Voice::refresh(const Patch& p, bool jump) {
+    if (jump) { cut(); rise_ = 0.f; }
+    for (int i = 0; i < 4; ++i) osc_[i].setParams(p.osc[i]);
+    for (int i = 0; i < 2; ++i) { amp_[i].set(p.amp[i]); mod_[i].set(p.modEnv[i]); }
 }
 
 void Voice::release() {
@@ -144,9 +150,11 @@ void Voice::render(const Patch& p, float* outL, float* outR, int n, const Contro
         const float g = kMaster * 0.5f * clamp(p.mix[part] + 0.06f * ab(ModDst::MixA, part), 0.f, 2.f);
         float k = fade_;
         for (int i = 0; i < n; ++i) { fl[i] *= k; fr[i] *= k; if (fading_) k = k > kFadeStep ? k - kFadeStep : 0.f; }
+        if (rise_ < 1.f) { float q = rise_; for (int i = 0; i < n; ++i) { fl[i] *= q; fr[i] *= q; if ((q += kRiseStep) > 1.f) q = 1.f; } }
         for (int i = 0; i < n; ++i) { outL[i] += g * fl[i]; outR[i] += g * fr[i]; }
         last_[0] += g * fl[n - 1]; last_[1] += g * fr[n - 1];
     }
+    if (rise_ < 1.f && (rise_ += kRiseStep * float(n)) > 1.f) rise_ = 1.f;
     if (fading_ && (fade_ -= kFadeStep * float(n)) <= 0.f) kill();
     if (!amp_[0].active() && !amp_[1].active()) kill();
 }

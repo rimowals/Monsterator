@@ -3,6 +3,7 @@ extern "C" {
 #include "board.h"
 #include "gfx.h"
 }
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -17,7 +18,8 @@ constexpr uint16_t AMBER = 0xF529, CYAN = 0x4E1C, GREEN = 0x6E91, YELLOW = 0xF60
 const char* const kParam[8] = {"CUTOFF", "RESO", "ATTACK", "DECAY", "RELEASE", "LFO1", "DELAY", "REVERB"};
 const char* const kSwitch[8] = {"ARP", "DIST", "PHAS", "CHOR", "EQ", "DLY", "REV", "COMP"};
 struct Nav { const char* name; int page; };
-const Nav kNav[6] = {{"PLAY", kPagePlay}, {"ARP", kPageArp}, {"BANK", kPageBank}, {"INFO", kPageInfo}, {"MIDI", kPageMidi}, {"PANIC", -1}};
+constexpr int kNavs = 7;
+const Nav kNav[kNavs] = {{"PLAY", kPagePlay}, {"EDIT", kPageEdit}, {"ARP", kPageArp}, {"BANK", kPageBank}, {"INFO", kPageInfo}, {"MIDI", kPageMidi}, {"PANIC", -1}};
 const char* const kWave[8] = {"SINE", "SAW", "TRI", "PULSE", "HPULSE", "QPULSE", "TRISAW", "NOISE"};
 const char* const kMode[10] = {"Up", "Down", "Up/Down", "Up/Down2", "Down/Up", "Down/Up2", "Random", "Ordered", "Step", "Chord"};
 const char* const kFilter[4] = {"BYPASS", "LP", "BP", "HP"};
@@ -349,11 +351,185 @@ void saveDown(int x, int y) {
     else if (kClear.in(x, y)) { model.saveName[0] = 0; model.shift = true; }
     else for (int i = 0; i < 40; ++i) if (charR(i).in(x, y)) { put(keyChar(i)); if (i >= 10) model.shift = false; break; }
 }
+// ---- EDIT: kazde pole to jedna wartosc z banku (model.raw) ----
+enum Fmt : uint8_t { Ten, Int, Bipolar, Cents, Degrees, Percent, AttackT, DecayT, PortaT, Target };
+struct Field { const char* name; Fmt f; int8_t top = 0, lo = 0, hi = 0, zero = 0; };      // top > 0: wartosc skokowa 0..top, pokazywana jako i - zero
+const char* const kDst[28] = {"-", "VOL A", "VOL B", "VOL AB", "PITCH A", "PITCH B", "PITCH AB", "PHASE A", "PHASE B", "PHASE AB", "PAN A", "PAN B", "PAN AB",
+    "CUTOFF A", "CUTOFF B", "CUTOFF AB", "RESO A", "RESO B", "RESO AB", "PHASER", "MIX A", "MIX B", "MIX AB", "LFO1 RATE", "LFO1 GAIN", "LFO2 RATE", "LFO2 GAIN", "DIST"};
+Field field(int i) {
+    if (i >= 81 && i <= 128) switch ((i - 81) % 12) {
+        case 0: return {"DETUNE", Ten}; case 1: return {"FINE", Cents}; case 3: return {"NOTE", Int, 14, 0, 14, 7}; case 4: return {"OCTAVE", Int, 6, 0, 6, 3};
+        case 5: return {"PAN", Bipolar}; case 6: return {"PHASE", Degrees}; case 8: return {"STEREO", Percent}; case 9: return {"VOICES", Int, 8, 0, 8, 0}; default: return {"LEVEL", Ten};
+    }
+    if (i < 8 || (i >= 71 && i < 79)) switch ((i < 8 ? i : i - 71) % 4) {
+        case 0: return {"ATTACK", AttackT}; case 1: return {"DECAY", DecayT}; case 2: return {"RELEASE", DecayT}; default: return {"SUSTAIN", Ten};
+    }
+    if (i >= 197 && i <= 204) return {"AMOUNT", Bipolar};
+    if (i >= 225 && i <= 240) return {"TARGET", Target, 32, 0, 27, 0};
+    switch (i) {
+    case 42: case 48: return {"CUTOFF", Ten}; case 43: case 49: return {"DRIVE", Ten}; case 45: case 51: return {"RESO", Ten};
+    case 54: return {"CUTOFF A+B", Ten}; case 55: return {"KEYTRACK", Ten}; case 56: return {"RESO A+B", Ten};
+    case 68: return {"VOLUME", Ten}; case 69: return {"MIX A", Ten}; case 70: return {"MIX B", Ten};
+    case 138: return {"BEND", Int, 23, 0, 23, -1}; case 139: return {"POLYPHONY", Int, 16, 1, 16, 0}; default: return {"PORTAMENTO", PortaT};
+    }
+}
+int stepOf(int i, const Field& f) { const int s = int(model.raw[i] * float(f.top) + 0.5f); return s < f.lo ? f.lo : s > f.hi ? f.hi : s; }
+bool centered(const Field& f) { return f.f == Bipolar || f.f == Cents || (f.f == Int && f.zero > 0); }
+void seconds(float s) {
+    const int ms = int(s * 1000.f + 0.5f);
+    if (ms < 1000) snprintf(buf, sizeof buf, "%d ms", ms); else snprintf(buf, sizeof buf, "%d.%02d s", ms / 1000, ms / 10 % 100);
+}
+void dRaw(const Rect& r, int i) {
+    const Field f = field(i); const float v = model.raw[i];
+    const bool b = (i >= 105 && i <= 128) || (i >= 4 && i < 8) || (i >= 48 && i < 54) || i == 70; const uint16_t c = b ? CYAN : AMBER;
+    box(r, PANEL, LINE);
+    const int tall = r.h > 80, y = r.y + (tall ? (r.h - 78) / 2 : 5);
+    gfx_text(r.x + r.w / 2, y, 16, DIM, GFX_CENTER, 0, f.name);
+    const int k = int(v * 1000.f + 0.5f), z = int(std::fabs(2.f * v - 1.f) * 1000.f + 0.5f); const char* sign = z == 0 ? "" : v < 0.5f ? "-" : "+";
+    switch (f.f) {
+    case Ten:     snprintf(buf, sizeof buf, "%d.%02d", k / 100, k % 100); break;
+    case Int:     snprintf(buf, sizeof buf, f.zero > 0 && stepOf(i, f) != f.zero ? "%+d" : "%d", stepOf(i, f) - f.zero); break;
+    case Bipolar: snprintf(buf, sizeof buf, "%s%d.%02d", sign, z / 100, z % 100); break;
+    case Cents:   snprintf(buf, sizeof buf, "%s%d ct", sign, (z + 5) / 10); break;
+    case Degrees: snprintf(buf, sizeof buf, "%d deg", int(v * 360.f + 0.5f)); break;
+    case Percent: snprintf(buf, sizeof buf, "%d%%", int(v * 100.f + 0.5f)); break;
+    case AttackT: seconds(mon::Envelope::attackTime(v)); break;
+    case DecayT:  seconds(mon::Envelope::decayTime(v)); break;
+    case PortaT:  if (v < 0.2f) strcpy(buf, "OFF"); else seconds(3.f * v * v * v * v * v); break;
+    default:      strcpy(buf, kDst[stepOf(i, f)]); break;
+    }
+    gfx_text(r.x + r.w / 2, y + (tall ? 24 : 18), 24, C_WHITE, GFX_CENTER, 0, buf);
+    const int w = r.w - 16, h = tall ? 8 : 5, x = r.x + 8, by = tall ? y + 62 : r.y + r.h - 9;
+    const float q = f.top ? float(stepOf(i, f) - f.lo) / float(f.hi - f.lo) : v; const int e = int(float(w) * (q < 0.f ? 0.f : q > 1.f ? 1.f : q));
+    gfx_rect(x, by, w, h, LINE);
+    if (!centered(f)) gfx_rect(x, by, e, h, c);
+    else { const int m = w / 2; gfx_rect(x + (e < m ? e : m), by, (e < m ? m - e : e - m) + 2, h, c); }
+}
+// Wybor jednej z wartosci: arg = numer | wartosc << 8 | top << 16
+constexpr int pickArg(int i, int v, int top) { return i | v << 8 | top << 16; }
+int  picked(int i, int top) { return int(model.raw[i] * float(top) + 0.5f); }
+uint16_t partColor(int i) { return (i >= 105 && i <= 128) || (i >= 48 && i < 54) ? CYAN : AMBER; }
+void dPick(const Rect& r, int a) {
+    const int i = a & 255, v = a >> 8 & 255, top = a >> 16; const bool on = picked(i, top) == v; const uint16_t c = partColor(i);
+    static const char* const in[2][3] = {{"A", "A+B", "OFF"}, {"B", "A+B", "OFF"}};
+    button(r, i == 46 || i == 52 ? kFilter[v] : i == 47 || i == 53 ? (v ? "12 dB" : "24 dB") : in[i == 50][v], on, c, c == CYAN ? 0x1A2B : DARKA);
+}
+void dWave(const Rect& r, int a) {
+    const int i = a & 255, v = a >> 8 & 255; const bool on = picked(i, 7) == v; const uint16_t c = on ? partColor(i) : DIM;
+    box(r, on ? (c == CYAN ? 0x1A2B : DARKA) : BG, on ? c : LINE);
+    gfx_text(r.x + r.w / 2, r.y + r.h - 18, 16, c, GFX_CENTER, 0, kWave[v]);
+    static const int8_t sine[16] = {0, 38, 71, 92, 100, 92, 71, 38, 0, -38, -71, -92, -100, -92, -71, -38};
+    constexpr int w = 64, half = 9; int last = 0; uint32_t rnd = 77;
+    for (int x = 0; x < w; ++x) {
+        const int p = x * 200 / w; int y;                                    // p: 0..199 = dwa okresy po 100
+        const int q = p % 100;
+        switch (v) {
+        case 0: y = sine[q * 16 / 100]; break;
+        case 1: y = q < 50 ? 2 * q : 2 * q - 200; break;
+        case 2: y = q < 25 ? 4 * q : q < 75 ? 200 - 4 * q : 4 * q - 400; break;
+        case 3: y = q < 50 ? 100 : -100; break;
+        case 4: y = q < 25 ? 100 : -100; break;
+        case 5: y = q < 13 ? 100 : -100; break;
+        case 6: y = q < 50 ? 100 - 2 * q : 2 * q - 200; break;
+        default: rnd = rnd * 1103515245u + 12345u; y = int(rnd >> 16 & 255u) * 200 / 255 - 100; break;
+        }
+        const int cy = r.y + 13 - y * half / 100, prev = x ? last : cy, t = cy < prev ? cy : prev, b = cy < prev ? prev : cy;
+        gfx_rect(r.x + (r.w - w) / 2 + x, t, 1, b - t + 2, c); last = cy;
+    }
+}
+void dToggle(const Rect& r, int i) {
+    const bool on = model.raw[i] >= 0.5f; const int k = i >= 81 && i <= 128 ? (i - 81) % 12 : -1;
+    button(r, k == 7 ? "RETRIG" : k == 2 ? "INVERT" : i == 57 ? "WARM DRIVE" : i == 80 ? (on ? "MONO" : "POLY") : on ? "PORTA: ZAWSZE" : "PORTA: LEGATO", on, partColor(i), DARKA);
+}
+void dTab(const Rect& r, int i) { static const char* const t[kTabs] = {"OSC", "FILTER", "ENV", "VOICE"}; const bool on = model.editTab == i; box(r, on ? 0x2987 : BG, on ? DIM : LINE); label(r, t[i], 16, on ? C_WHITE : DIM); }
+void dInit(const Rect& r, int) { box(r, model.initAsk ? 0x4000 : PANEL, model.initAsk ? RED : LINE); label(r, model.initAsk ? "SKASOWAĆ ZMIANY?" : "INIT", 16, model.initAsk ? RED : TEXT); }
+void dOscSel(const Rect& r, int i) {
+    static const char* const n[4] = {"A1", "A2", "B1", "B2"};
+    const mon::OscParams& o = model.patch.osc[i]; const bool sel = model.editOsc == i; const uint16_t c = i < 2 ? AMBER : CYAN;
+    box(r, sel ? (i < 2 ? DARKA : 0x1A2B) : BG, sel ? c : LINE);
+    gfx_text(r.x + 10, r.y + 9, 24, sel ? c : DIM, GFX_LEFT, 0, n[i]);
+    if (o.voices) snprintf(buf, sizeof buf, "%s x%d", kWave[int(o.wave)], o.voices); else strcpy(buf, "OFF");
+    gfx_text(r.x + 50, r.y + 14, 16, o.voices ? TEXT : OFF, GFX_LEFT, 0, buf);
+}
+const char* const kEnv[4] = {"AMP A", "AMP B", "MOD 1", "MOD 2"};
+const int kEnvRaw[4] = {0, 4, 71, 75};
+void dEnvSel(const Rect& r, int i) { button(r, kEnv[i], model.editEnv == i, i == 1 ? CYAN : AMBER, i == 1 ? 0x1A2B : DARKA); }
+void dEnv(const Rect& r, int i) {                // szerokosc odcinka = pokretlo, ksztalt jak w silniku
+    const float* e = model.raw + kEnvRaw[i]; const uint16_t c = i == 1 ? CYAN : AMBER;
+    box(r, BG, LINE);
+    const int full = r.w - 16, a = int(e[0] * float(full) * 0.28f) + 2, d = int(e[1] * float(full) * 0.28f) + 2, rel = int(e[2] * float(full) * 0.28f) + 2, hold = full - a - d - rel;
+    const int bottom = r.y + r.h - 6, high = r.h - 16; int last = bottom;
+    for (int x = 0; x < a + d + hold + rel; ++x) {
+        float v;
+        if (x < a) { const float q = 1.f - float(x) / float(a); v = 1.f - q * q; }
+        else if (x < a + d) { const float q = 1.f - float(x - a) / float(d); v = e[3] + (1.f - e[3]) * q * q * q; }
+        else if (x < a + d + hold) v = e[3];
+        else { const float q = 1.f - float(x - a - d - hold) / float(rel); v = e[3] * q * q * q; }
+        const int y = bottom - int(v * float(high)), t = y < last ? y : last, b = y < last ? last : y;
+        gfx_rect(r.x + 8 + x, y, 1, bottom - y, i == 1 ? 0x1A2B : DARKA); gfx_rect(r.x + 8 + x, t, 1, b - t + 2, c); last = y;
+    }
+}
+void dFilterHead(const Rect& r, int i) {
+    const bool on = model.patch.filter[i].type != mon::FilterType::Bypass; const uint16_t c = i ? CYAN : AMBER;
+    gfx_rect(r.x, r.y, r.w, r.h, BG);
+    gfx_text(r.x + 4, r.y + 1, 16, c, GFX_LEFT, 0, i ? "FILTER B" : "FILTER A");
+    const int hz = int(mon::StereoFilter::cutoffHz(model.patch.cutoff[i], model.patch.ctlCutoff, model.patch.keyTrack, 60.f, 0.f));
+    if (!on) strcpy(buf, "wejście:"); else if (hz >= 1000) snprintf(buf, sizeof buf, "C4 %d.%dk", hz / 1000 > 22 ? 22 : hz / 1000, hz / 100 % 10); else snprintf(buf, sizeof buf, "C4 %d Hz", hz);
+    gfx_text(r.x + 4, r.y + 18, 16, DIM, GFX_LEFT, 0, buf);
+}
+Rect tabR(int i) { return {int16_t(76 + i * 90), 62, 86, 34}; }
+constexpr Rect kInit{640, 62, 160, 34};
+template <class A> void buildEdit(A add) {
+    for (int i = 0; i < kTabs; ++i) add(tabR(i), dTab, i);
+    add(kInit, dInit, 0);
+    auto cell = [](int i, int n, int y, int h) { const int p = 728 / n; return Rect{int16_t(76 + i * p), int16_t(y), int16_t(p - 4), int16_t(h)}; };
+    switch (model.editTab) {
+    case kTabOsc: {
+        const int o = 81 + 12 * model.editOsc;
+        static const uint8_t at[9] = {9, 10, 4, 3, 1, 0, 8, 5, 6};
+        for (int i = 0; i < 4; ++i) add(cell(i, 4, 100, 42), dOscSel, i);
+        for (int i = 0; i < 8; ++i) add(cell(i, 8, 146, 48), dWave, pickArg(o + 11, i, 7));
+        for (int i = 0; i < 9; ++i) add(cell(i % 5, 5, 198 + i / 5 * 97, 93), dRaw, o + at[i]);
+        Rect r = cell(4, 5, 295, 45); add(r, dToggle, o + 7); r.y = 343; add(r, dToggle, o + 2);
+        break;
+    }
+    case kTabFilter:
+        for (int f = 0; f < 2; ++f) {
+            const int q = 42 + 6 * f; const int16_t x = int16_t(76 + f * 364);
+            add({x, 102, 104, 36}, dFilterHead, f);
+            for (int i = 0; i < 3; ++i) add({int16_t(x + 108 + i * 84), 100, 80, 40}, dPick, pickArg(q + 2, i, 2));
+            for (int i = 0; i < 4; ++i) add({int16_t(x + i * 72), 144, 68, 42}, dPick, pickArg(q + 4, i, 3));
+            add({int16_t(x + 288), 144, 72, 42}, dPick, pickArg(q + 5, model.raw[q + 5] >= 0.5f, 1));
+            static const uint8_t at[3] = {0, 3, 1};
+            for (int i = 0; i < 3; ++i) add({int16_t(x + i * 121), 190, 118, 98}, dRaw, q + at[i]);
+        }
+        for (int i = 0; i < 3; ++i) add(cell(i, 4, 294, 94), dRaw, i == 0 ? 54 : i == 1 ? 56 : 55);
+        add(cell(3, 4, 294, 94), dToggle, 57);
+        break;
+    case kTabEnv: {
+        const int e = model.editEnv, q = kEnvRaw[e]; const bool mod = e >= 2;
+        for (int i = 0; i < 4; ++i) add(cell(i, 4, 100, 42), dEnvSel, i);
+        add({76, 146, int16_t(mod ? 360 : 724), 144}, dEnv, e);
+        if (mod) for (int i = 0; i < 2; ++i) { const int s = 2 * (e - 2) + i; add(cell(2, 4, 146 + i * 74, 70), dRaw, 225 + s); add(cell(3, 4, 146 + i * 74, 70), dRaw, 197 + s); }
+        static const uint8_t at[4] = {0, 1, 3, 2};
+        for (int i = 0; i < 4; ++i) add(cell(i, 4, 295, 93), dRaw, q + at[i]);
+        break;
+    }
+    default: {
+        static const uint8_t at[6] = {69, 70, 68, 139, 138, 141};
+        for (int i = 0; i < 6; ++i) add(cell(i % 3, 3, 100 + i / 3 * 118, 114), dRaw, at[i]);
+        add(cell(0, 2, 338, 50), dToggle, 80); add(cell(1, 2, 338, 50), dToggle, 140);
+        break;
+    }
+    }
+}
 // ---- MIDI learn: pole pod palcem ----
 int learnTarget(int x, int y);
 
 constexpr Rect kPrev{0, 0, 60, 56}, kName{62, 0, 296, 56}, kSave{360, 0, 60, 56}, kLearn{422, 0, 60, 56}, kNext{484, 0, 60, 56};
-Rect navR(int i)    { return {0, int16_t(64 + i * 69), 70, 64}; }
+Rect navR(int i)    { return {0, int16_t(64 + i * 60), 70, 56}; }
+Rect oscR(int i)    { return {int16_t(76 + (i % 2) * 180), int16_t(62 + (i / 2) * 74), 176, 72}; }
+Rect filterR(int i) { return {436, int16_t(62 + i * 74), 184, 72}; }
 Rect paramR(int i)  { return {int16_t(76 + i * 90), 326, 88, 60}; }
 Rect switchR(int i) { return {int16_t(76 + i * 90), 284, 88, 38}; }
 Rect rowR(int i)    { return {int16_t(76 + (i / kRows) * 364), int16_t(110 + (i % kRows) * 37), 358, 35}; }
@@ -363,10 +539,10 @@ int build(Widget* w) {
     int n = 0;
     auto add = [&](Rect r, Draw d, int a) { w[n++] = {r, d, a}; };
     add(kPrev, dArrow, -1); add(kName, dName, 0); add(kSave, dSave, 0); add(kLearn, dLearnBtn, 0); add(kNext, dArrow, 1); add({548, 0, 110, 56}, dTempo, 0); add({662, 0, 138, 56}, dCpu, 0);
-    for (int i = 0; i < 6; ++i) add(navR(i), dNav, i);
+    for (int i = 0; i < kNavs; ++i) add(navR(i), dNav, i);
     if (model.page == 0) {
-        for (int i = 0; i < 4; ++i) add({int16_t(76 + (i % 2) * 180), int16_t(62 + (i / 2) * 74), 176, 72}, dOsc, i);
-        for (int i = 0; i < 2; ++i) add({436, int16_t(62 + i * 74), 184, 72}, dFilter, i);
+        for (int i = 0; i < 4; ++i) add(oscR(i), dOsc, i);
+        for (int i = 0; i < 2; ++i) add(filterR(i), dFilter, i);
         add(kMain, dMain, 0);
         add({76, 210, 724, 70}, dArp, 0);
         for (int i = 0; i < 8; ++i) { add(switchR(i), dSwitch, i); add(paramR(i), dParam, i); }
@@ -381,6 +557,10 @@ int build(Widget* w) {
         for (int i = 0; i < 16; ++i) add(stepR(i), dStep, i);
         add({76, 362, 724, 22}, dArpHint, 0);
         for (int i = 0; i < 8; ++i) add(knobR(i), dKnob, i);
+    } else if (model.page == kPageEdit) {
+        buildEdit(add);
+        add({kKeysX, kKeysY, kWhite * kKeyW, kKeysH}, dKeys, 0);
+        add({752, kKeysY, 48, 42}, dOctave, 1); add({752, kKeysY + 46, 48, 42}, dOctave, -1);
     } else if (model.page == kPageSave) {
         add(kField, dField, 0); add(kSlotDn, dSlotArrow, -1); add(kSlot, dSlot, 0); add(kSlotUp, dSlotArrow, 1);
         for (int i = 0; i < 40; ++i) add(charR(i), dChar, i);
@@ -416,6 +596,38 @@ int learnTarget(int x, int y) {
     }
     return -1;
 }
+bool keysDown(int k, int x, int y) {             // klawiatura i oktawa na dole ekranu
+    if (y < kKeysY) return false;
+    if (x >= 752) { const int o = model.octave + (y < kKeysY + 44 ? 12 : -12); if (o >= 12 && o <= 96) model.octave = o; return true; }
+    const int n = keyAt(x, y);
+    if (n >= 0) { fingers[k].zone = 2; keyDown[k] = n; engine::push(Ev::NoteOn, uint8_t(n), 100.f); }
+    return true;
+}
+void editDown(Finger& f, int x, int y) {
+    static uint32_t tapMs; static int tapAt = -1;
+    const bool ask = model.initAsk; model.initAsk = false;
+    if (kInit.in(x, y)) { if (model.edited && !ask) model.initAsk = true; else initPatch(); return; }
+    for (int i = 0; i < kTabs; ++i) if (tabR(i).in(x, y)) { model.editTab = i; return; }
+    buildEdit([&](Rect r, Draw d, int a) {
+        if (f.zone == -1 || !r.in(x, y)) return;
+        const int i = a & 255;
+        if (d == dRaw) {
+            f.zone = 8; f.arg = a; f.v0 = model.raw[a]; const Field t = field(a);
+            if (tapAt == a && nowMs() - tapMs < 350u && centered(t)) { editRaw(a, 0.5f); f.zone = -1; tapAt = -1; }     // dwa dotkniecia = zero
+            else { tapAt = a; tapMs = nowMs(); }
+            if (t.top && f.zone == 8) f.v0 = float(stepOf(a, t)) / float(t.top);
+            return;
+        }
+        f.zone = -1; tapAt = -1;
+        if (d == dPick || d == dWave) {
+            const int top = a >> 16; int v = a >> 8 & 255;
+            if (top == 1) v ^= 1;                 // nachylenie: jeden przycisk
+            if (picked(i, top) != v) editRaw(i, float(v) / float(top));
+        } else if (d == dToggle) editRaw(i, model.raw[i] >= 0.5f ? 0.f : 1.f);
+        else if (d == dOscSel) model.editOsc = a;
+        else if (d == dEnvSel) model.editEnv = a;
+    });
+}
 void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klawisz, 3 = main out
     Finger& f = fingers[k]; f = {true, 0, 0, x, y, 0.f, x, y}; keyDown[k] = -1;
     if (kLearn.in(x, y)) { setLearn(!model.learn); if (model.learn && model.page != kPageArp) model.page = kPagePlay; return; }
@@ -433,21 +645,22 @@ void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klaw
     if (kSave.in(x, y)) { openSave(-1); return; }
     if (kPrev.in(x, y)) { stepProgram(-1); return; }
     if (kNext.in(x, y)) { stepProgram(1); return; }
-    for (int i = 0; i < 6; ++i) if (navR(i).in(x, y)) {
-        if (kNav[i].page < 0) engine::push(Ev::Panic); else { model.page = kNav[i].page; if (model.page == kPageBank) model.bankPage = pageOf(model.program); }
+    for (int i = 0; i < kNavs; ++i) if (navR(i).in(x, y)) {
+        if (kNav[i].page < 0) engine::push(Ev::Panic); else { model.page = kNav[i].page; if (model.learn && model.page == kPageEdit) setLearn(false); if (model.page == kPageBank) model.bankPage = pageOf(model.program); }
         return;
     }
     if (model.page == kPageSave) { saveDown(x, y); return; }
+    if (model.page == kPageEdit) { if (!keysDown(k, x, y)) editDown(f, x, y); return; }
     if (model.page == 0) {
+        for (int i = 0; i < 4; ++i) if (oscR(i).in(x, y)) { model.page = kPageEdit; model.editTab = kTabOsc; model.editOsc = i; return; }
+        for (int i = 0; i < 2; ++i) if (filterR(i).in(x, y)) { model.page = kPageEdit; model.editTab = kTabFilter; return; }
         if (y >= 210 && y < 280 && x >= 76) { model.page = kPageArp; return; }      // dotkniecie panelu arpeggiatora
         if (kMain.in(x, y)) { f.zone = 3; f.v0 = float(model.mainDb); return; }
         for (int i = 0; i < 8; ++i) {
             if (switchR(i).in(x, y)) { editSwitch(i, !engine::sw(model.patch, i)); return; }
             if (paramR(i).in(x, y)) { f.zone = 1; f.arg = i; f.v0 = engine::param(model.patch, i); return; }
         }
-        if (x >= 752 && y >= kKeysY) { const int o = model.octave + (y < kKeysY + 44 ? 12 : -12); if (o >= 12 && o <= 96) model.octave = o; return; }
-        const int n = keyAt(x, y);
-        if (n >= 0) { f.zone = 2; keyDown[k] = n; engine::push(Ev::NoteOn, uint8_t(n), 100.f); }
+        (void)keysDown(k, x, y);
     } else if (model.page == kPageArp) {
         for (int i = 0; i < 10; ++i) if (modeR(i).in(x, y)) { editArp(engine::ArpModeSel, float(i)); return; }
         if (kArpOn.in(x, y)) { editSwitch(engine::SwArp, !model.patch.arpOn); return; }
@@ -494,6 +707,16 @@ void move(int k, int x, int y) {
         mon::Patch& p = model.patch; const float was = engine::arp(p, f.arg); mon::ArpParams keep = p.arp;
         engine::setArp(p, f.arg, v); const bool same = engine::arp(p, f.arg) == was; p.arp = keep;
         if (!same) editArp(f.arg, v);             // pokretla skokowe wysylaja tylko prawdziwe zmiany
+    } else if (f.zone == 8) {                     // EDIT: skokowe co najmniej 10 pikseli na krok
+        const Field t = field(f.arg); const float d = float((f.y0 - y) + (x - f.x0));
+        if (t.top) {
+            const float px = t.top > 25 ? 10.f : 250.f / float(t.top); int s = int(f.v0 * float(t.top) + d / px + 100.5f) - 100;
+            s = s < t.lo ? t.lo : s > t.hi ? t.hi : s;
+            if (s != stepOf(f.arg, t)) editRaw(f.arg, float(s) / float(t.top));
+        } else {
+            float v = f.v0 + d / 250.f; v = v < 0.f ? 0.f : v > 1.f ? 1.f : v;
+            if (v != model.raw[f.arg]) editRaw(f.arg, v);
+        }
     } else if (f.zone == 2) {
         const int n = keyAt(x, y);
         if (n != keyDown[k]) {
@@ -532,10 +755,11 @@ void draw() {
     int s = fbs[0] == fb ? 0 : fbs[1] == fb ? 1 : !fbs[0] ? 0 : 1;
     if (fbs[s] != fb) { fbs[s] = fb; seenPage[s] = -1; }
     bool any = false;
-    if (seenPage[s] != model.page) {
+    const int key = model.page != kPageEdit ? model.page : 100 + model.editTab * 2 + (model.editTab == kTabEnv && model.editEnv >= 2);
+    if (seenPage[s] != key) {
         gfx_begin(fb, 0, 0, 800, 480); gfx_rect(0, 0, 800, 480, BG);
         for (uint32_t& h : seen[s]) h = 0;
-        seenPage[s] = model.page; any = true;
+        seenPage[s] = key; any = true;
     }
     static Widget w[kMaxW];
     const int n = build(w);
