@@ -28,7 +28,8 @@ struct Edit { volatile bool dirty; volatile float v; };
 Edit arpEdits[engine::ArpKnobs];             // nanoKONTROL na ekranie ARP
 Edit edits[engine::ParamCount];              // zmiany z MIDI do pokazania na ekranie
 volatile int wantedSteps;                    // zmiana brzmienia ze strzalek, galek i enkoderow
-volatile uint8_t uiButtons[midimap::Count];  // nacisniecia z MIDI learn, wykonuje petla glowna
+volatile uint8_t rawMidi[256]; volatile bool rawDirty[256], rawAny;   // galki MIDI przypisane do pol EDIT
+volatile uint8_t uiButtons[midimap::Total]; volatile bool uiAny;  // nacisniecia z MIDI learn, wykonuje petla glowna
 Edit mainEdit;
 volatile uint32_t clkCount, clkFirst, clkLastMs; volatile float clkBpm;
 volatile uint8_t clkFrom; volatile bool clkRun, clkAlive;
@@ -106,8 +107,10 @@ void savePatch() {
 }
 void setLearn(bool on) {
     if (model.learn && !on) {                                             // koniec: zapis mapy w pamieci plytki
-        uint32_t m[SETTINGS_MAP] = {}, old[SETTINGS_MAP] = {};
-        for (int i = 0; i < midimap::Count; ++i) m[i] = midimap::map[i];
+        static_assert(SETTINGS_MAP == midimap::Total, "rozmiar mapy MIDI");
+        static uint32_t m[SETTINGS_MAP], old[SETTINGS_MAP];
+        memset(old, 0, sizeof old);
+        for (int i = 0; i < midimap::Total; ++i) m[i] = midimap::map[i];
         const bool had = settings_load_map(old);
         if (!had || memcmp(m, old, sizeof m) != 0) (void)settings_save_map(m);
     }
@@ -130,27 +133,34 @@ static bool mapMidi(uint8_t from, uint8_t port, uint8_t st, uint8_t a, uint8_t b
     const uint8_t type = st & 0xF0u;
     if (type != 0xB0u && type != 0x90u && type != 0x80u && type != 0xC0u && st != 0xF0u) return false;
     const uint32_t c = pack(from, port, st, a);
-    static uint8_t last[Count];
+    static uint8_t last[Total];
     bool on = type == 0xC0u || type == 0xF0u || (type == 0x90u && b != 0u);
     const int sel = model.learnSel;
-    if (model.learn && sel >= 0 && !model.learnDone && ((type == 0xB0u && a < 120u) || (on && isButton(sel)))) {
+    if (model.learn && sel >= 0 && !model.learnDone && ((type == 0xB0u && a < 120u) || (on && (isButton(sel) || isPick(sel))))) {
         assign(sel, c); last[sel] = b; model.learnDone = true;
         if (type == 0xB0u && (sel == Prev || sel == Next)) (void)steps(sel, b);
+        if (type == 0xB0u && isPick(sel)) (void)pickIsKnob(sel, b);
         return true;
     }
     const int t = find(c);
     if (t < 0) return false;
     const bool arrow = t == Prev || t == Next;
-    if (type == 0xB0u && isButton(t)) {                                   // przejscie przez 64, zeby galka nie przelaczala bez konca
+    const bool knob = type == 0xB0u && isPick(t) && pickIsKnob(t, b);      // lista: galka wybiera, pad i guzik daja nastepna
+    if (type == 0xB0u && (isButton(t) || isPick(t)) && !knob) {                                   // przejscie przez 64, zeby galka nie przelaczala bez konca
         on = b >= 64u && (last[t] < 64u || (b == 127u && last[t] == 127u));
         last[t] = b;
     }
     const int n = !arrow ? 0 : type == 0xB0u ? steps(t, b) : on ? (t == Next ? 1 : -1) : 0;
     if (model.learn && t == sel) return true;                             // reszta ruchu galki podczas nauki nic nie zmienia
     if (arrow) { if (n) { const uint32_t m = __get_PRIMASK(); __disable_irq(); wantedSteps = wantedSteps + n; __set_PRIMASK(m); } }
-    else if (isButton(t)) { if (on) uiButtons[t] = uint8_t(uiButtons[t] + 1u); }
+    else if (isButton(t) || (isPick(t) && !knob)) { if (on) { uiButtons[t] = uint8_t(uiButtons[t] + 1u); uiAny = true; } }
     else if (type == 0xB0u) {
         if (t < Switches) setFromMidi(t, b);
+        else if (t >= Raw) {
+            const int i = t - Raw;
+            engine::push(Ev::Raw, uint8_t(i), rawFromMidi(i, b));
+            rawMidi[i] = b; rawDirty[i] = true; rawAny = true;
+        }
         else if (t == MainOut) { mainEdit.v = float(b); mainEdit.dirty = true; }
         else { arpEdits[t - ArpKnobs].v = float(b) / 127.f; arpEdits[t - ArpKnobs].dirty = true; }
     }
@@ -262,8 +272,8 @@ extern "C" void app_init(void) {
     audio_set_main(model.mainDb < kMainMin ? -99 : model.mainDb);
     if (memcmp(kHeader->magic, "MONB", 4) == 0 && kHeader->params == uint32_t(mon::kRawParams) && kHeader->count <= 512u) model.count = int(kHeader->count);
     programRaw(0, model.raw); engine::decode(model.raw, model.count ? programName(0) : "INIT Supersaw", model.patch);
-    uint32_t map[SETTINGS_MAP];
-    if (settings_load_map(map)) for (int i = 0; i < midimap::Count; ++i) midimap::map[i] = map[i];
+    static uint32_t map[SETTINGS_MAP];
+    if (settings_load_map(map)) for (int i = 0; i < midimap::Total; ++i) midimap::map[i] = map[i];
     user::init(static_cast<uint8_t*>(board_psram()) + (4u << 20));
     engine::load(model.patch);
     audio_start();
@@ -284,13 +294,17 @@ extern "C" void app_poll(void) {
     }
 
     model.card = user::poll();
-    for (int t = 0; t < midimap::Count; ++t) {                                     // przyciski z MIDI learn
+    if (uiAny) { uiAny = false; for (int t = 0; t < midimap::Total; ++t) {                                     // przyciski z MIDI learn
         const uint32_t m = __get_PRIMASK(); __disable_irq();
         const int n = uiButtons[t]; uiButtons[t] = 0;
         __set_PRIMASK(m);
         if (!n) continue;
-        if (n & 1) { if (t == midimap::Latch) editArp(engine::ArpLatch, model.patch.arp.hold ? 0.f : 1.f); else editSwitch(t - midimap::Switches, !engine::sw(model.patch, t - midimap::Switches)); }
-    }
+        if (midimap::isPick(t)) {                                                  // pad na liscie: nastepna wartosc
+            const int i = t - midimap::Raw, top = midimap::rawPick(i);
+            editRaw(i, float((int(model.raw[i] * float(top) + 0.5f) + n) % (top + 1)) / float(top));
+        } else if (t >= midimap::Raw) { if (n & 1) editRaw(t - midimap::Raw, model.raw[t - midimap::Raw] >= 0.5f ? 0.f : 1.f); }
+        else if (n & 1) { if (t == midimap::Latch) editArp(engine::ArpLatch, model.patch.arp.hold ? 0.f : 1.f); else editSwitch(t - midimap::Switches, !engine::sw(model.patch, t - midimap::Switches)); }
+    } }
     {
         const uint32_t m = __get_PRIMASK(); __disable_irq();
         int n = wantedSteps; wantedSteps = 0;
@@ -318,6 +332,14 @@ extern "C" void app_poll(void) {
         if (engine::load(p)) { model.patch = p; memcpy(model.raw, raw, sizeof raw); model.program = w >= 0 ? w : -1; model.edited = w < 0; if (wanted == w) wanted = -1; }
     }
     for (int i = 0; i < engine::ParamCount; ++i) if (edits[i].dirty) { edits[i].dirty = false; const float v = edits[i].v; engine::rawParam(model.raw, i, v); engine::setParam(model.patch, i, v); model.edited = true; }
+    if (rawAny) {
+        rawAny = false;
+        for (int i = 0; i < 256; ++i) if (rawDirty[i]) {
+            rawDirty[i] = false;
+            const float v = rawFromMidi(i, rawMidi[i]);
+            model.raw[i] = v; (void)mon::setRaw(model.patch, i, v); model.edited = true;
+        }
+    }
     for (int k = 0; k < engine::ArpKnobs; ++k) if (arpEdits[k].dirty) { arpEdits[k].dirty = false; editArp(k, arpEdits[k].v); }
 
     static uint32_t last;

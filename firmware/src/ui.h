@@ -53,6 +53,7 @@ const char* programName(int n);
 void editParam(int i, float v);
 void editSwitch(int i, bool on);
 void editRaw(int index, float v);     // jedna wartosc z banku (docs: patch.cpp)
+float rawFromMidi(int index, uint8_t v);   // 0..127 na wartosc pola, wartosci skokowe trafiaja w kroki
 void initPatch();                     // puste brzmienie
 constexpr int kMainMin = -50;        // ponizej: cisza
 void editMain(int db);

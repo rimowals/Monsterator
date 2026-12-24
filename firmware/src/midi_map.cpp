@@ -2,10 +2,28 @@
 #include <cstdio>
 
 namespace midimap {
-volatile uint32_t map[Count];
+volatile uint32_t map[Total];
 static struct { int last = -1; int sum = 0; } arrow[2];
 constexpr uint32_t kKind = 7u << 24;
 
+int ofRaw(int raw) {
+    switch (raw) {
+    case 54: return Params + 0; case 56: return Params + 1; case 59: return Params + 5; case 25: return Params + 6; case 143: return Params + 7;
+    default: return Raw + raw;
+    }
+}
+bool rawToggle(int i) {
+    if (i >= 81 && i <= 128) return (i - 81) % 12 == 2 || (i - 81) % 12 == 7;
+    switch (i) { case 18: case 29: case 47: case 53: case 57: case 58: case 63: case 80: case 140: case 148: case 242: return true; default: return false; }
+}
+int rawPick(int i) {
+    if (i >= 81 && i <= 128) return (i - 81) % 12 == 11 ? 7 : 0;
+    switch (i) { case 44: case 50: return 2; case 46: case 52: return 3; case 62: case 67: return 10; case 37: return 4; default: return 0; }
+}
+bool pickIsKnob(int t, uint8_t v) {
+    if (kindOf(map[t]) == Button && v > 0 && v < 127) map[t] = (map[t] & ~kKind) | uint32_t(Knob) << 24;
+    return kindOf(map[t]) == Knob;
+}
 uint32_t pack(uint8_t from, uint8_t port, uint8_t st, uint8_t num) {
     if ((st & 0xF0u) == 0x80u) st = uint8_t(st | 0x10u);                 // note off to ta sama kontrolka
     return 0x80000000u | uint32_t(from & 15u) << 20 | uint32_t(port & 15u) << 16 | uint32_t(st) << 8 | (num & 0x7Fu);
@@ -45,5 +63,5 @@ void assign(int t, uint32_t c) {
     if (t == Prev || t == Next) arrow[t == Next] = {};
     map[t] = c;
 }
-int find(uint32_t c) { for (int i = 0; i < Count; ++i) if ((map[i] & ~kKind) == c) return i; return -1; }
+int find(uint32_t c) { for (int i = 0; i < Total; ++i) if ((map[i] & ~kKind) == c) return i; return -1; }
 }

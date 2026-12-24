@@ -37,18 +37,20 @@ void dNav(const Rect& r, int i) {
     const bool on = model.page == kNav[i].page;
     box(r, on ? 0x2987 : BG, on ? DIM : LINE); label(r, kNav[i].name, 16, kNav[i].page < 0 ? RED : on ? C_WHITE : DIM);
 }
-bool learnBox(const Rect& r, int t);
+bool learnBox(const Rect& r, int t, const char* shown = nullptr);
 void dArrow(const Rect& r, int i) { if (learnBox(r, i < 0 ? midimap::Prev : midimap::Next)) return; box(r, PANEL, LINE); label(r, i < 0 ? "<" : ">", 32, TEXT); }
 const char* const kTarget[midimap::Count] = {"CUTOFF", "RESO", "ATTACK", "DECAY", "RELEASE", "LFO1", "DELAY", "REVERB", "ARP", "DIST", "PHASER", "CHORUS", "EQ", "DELAY ON", "REVERB ON", "COMP",
     "TIME", "GATE", "OCTAVE", "WRAP", "SWING", "VELO", "STEPS", "TRANSP", "MAIN OUT", "POPRZ.", "NAST.", "HOLD"};
+void targetName(int t, char* out, size_t size, bool full);     // full: takze czesc brzmienia, np. "OSC A1 DETUNE"
 void dName(const Rect& r, int) {
     gfx_rect(r.x, r.y, r.w, r.h, model.learn ? 0x1A2B : PANEL);
     if (model.learn) {
         const int t = model.learnSel;
         gfx_text(r.x + 8, r.y + 8, 16, CYAN, GFX_LEFT, 0, "MIDI LEARN");
+        char name[28]; if (t >= 0) targetName(t, name, sizeof name, true);
         if (t < 0) strcpy(buf, "Dotknij pola na ekranie");
-        else if (model.learnDone) { char c[20]; midimap::describe(midimap::map[t], c, sizeof c); snprintf(buf, sizeof buf, "%s = %s", kTarget[t], c); }
-        else snprintf(buf, sizeof buf, "%s: %s", kTarget[t], t == midimap::Prev || t == midimap::Next ? "guzik lub obrót w prawo" : midimap::isButton(t) ? "naciśnij pad lub guzik" : "rusz gałką");
+        else if (model.learnDone) { char c[20]; midimap::describe(midimap::map[t], c, sizeof c); snprintf(buf, sizeof buf, "%s = %s", name, c); }
+        else snprintf(buf, sizeof buf, "%s: %s", name, t >= midimap::Raw ? (midimap::isPick(t) ? "gałka lub pad" : midimap::isButton(t) ? "naciśnij pad" : "rusz gałką") : t == midimap::Prev || t == midimap::Next ? "guzik lub obrót w prawo" : midimap::isButton(t) ? "naciśnij pad lub guzik" : "rusz gałką");
         gfx_text(r.x + 8, r.y + 32, 16, C_WHITE, GFX_LEFT, 0, buf);
         return;
     }
@@ -62,13 +64,13 @@ void dName(const Rect& r, int) {
 void dSave(const Rect& r, int) { box(r, model.edited ? 0x39A2 : PANEL, model.edited ? YELLOW : LINE); label(r, "SAVE", 16, model.edited ? YELLOW : TEXT); }
 void dLearnBtn(const Rect& r, int) { box(r, model.learn ? CYAN : PANEL, model.learn ? CYAN : LINE); label(r, "LEARN", 16, model.learn ? BG : TEXT); }
 // Pole podczas MIDI learn: nazwa i przypisana kontrolka.
-bool learnBox(const Rect& r, int t) {
+bool learnBox(const Rect& r, int t, const char* shown) {
     if (!model.learn) return false;
     const bool sel = model.learnSel == t; const uint32_t c = midimap::map[t];
     box(r, sel ? CYAN : BG, sel ? C_WHITE : c ? CYAN : LINE);
-    char d[20]; midimap::describe(c, d, sizeof d);
+    char d[20], name[28]; midimap::describe(c, d, sizeof d); targetName(t, name, sizeof name, false);
     const int y = r.y + (r.h - 34) / 2;
-    gfx_text(r.x + r.w / 2, y, 16, sel ? BG : DIM, GFX_CENTER, 0, kTarget[t]);
+    gfx_text(r.x + r.w / 2, y, 16, sel ? BG : DIM, GFX_CENTER, 0, shown ? shown : name);
     gfx_text(r.x + r.w / 2, y + 18, 16, sel ? BG : c ? C_WHITE : OFF, GFX_CENTER, 0, sel && !model.learnDone ? "..." : d);
     return true;
 }
@@ -404,6 +406,7 @@ void seconds(float s) {
     if (ms < 1000) snprintf(buf, sizeof buf, "%d ms", ms); else snprintf(buf, sizeof buf, "%d.%02d s", ms / 1000, ms / 10 % 100);
 }
 void dRaw(const Rect& r, int i) {
+    if (learnBox(r, midimap::ofRaw(i), field(i).name)) return;
     const Field f = field(i); const float v = model.raw[i];
     const bool b = (i >= 105 && i <= 128) || (i >= 4 && i < 8) || (i >= 48 && i < 54) || i == 70; const uint16_t c = b ? CYAN : AMBER;
     box(r, PANEL, LINE);
@@ -464,17 +467,27 @@ void dRaw(const Rect& r, int i) {
 constexpr int pickArg(int i, int v, int top) { return i | v << 8 | top << 16; }
 int  picked(int i, int top) { return int(model.raw[i] * float(top) + 0.5f); }
 uint16_t partColor(int i) { return (i >= 105 && i <= 128) || (i >= 48 && i < 54) ? CYAN : AMBER; }
+// Podczas nauki cala grupa przyciskow to jedno pole: kolor mowi, czy wybrane (wypelnienie) i czy przypisane (ramka).
+bool learnGroup(const Rect& r, int i, const char* t) {
+    if (!model.learn) return false;
+    const int g = midimap::ofRaw(i); const bool sel = model.learnSel == g;
+    box(r, sel ? CYAN : BG, sel ? C_WHITE : midimap::map[g] ? CYAN : LINE); label(r, t, 16, sel ? BG : midimap::map[g] ? C_WHITE : DIM);
+    return true;
+}
 void dPick(const Rect& r, int a) {
     const int i = a & 255, v = a >> 8 & 255, top = a >> 16; const bool on = picked(i, top) == v; const uint16_t c = partColor(i);
     static const char* const in[2][3] = {{"A", "A+B", "OFF"}, {"B", "A+B", "OFF"}};
     static const char* const dist[5] = {"OVERDRIVE", "FOLDBACK", "CLIP", "DECIMATE", "BITCRUSH"};
-    button(r, i == 37 ? dist[v] : i == 46 || i == 52 ? kFilter[v] : i == 47 || i == 53 ? (v ? "12 dB" : "24 dB") : in[i == 50][v], on, c, c == CYAN ? 0x1A2B : DARKA);
+    const char* const t = i == 37 ? dist[v] : i == 46 || i == 52 ? kFilter[v] : i == 47 || i == 53 ? (v ? "12 dB" : "24 dB") : in[i == 50][v];
+    if (learnGroup(r, i, t)) return;
+    button(r, t, on, c, c == CYAN ? 0x1A2B : DARKA);
 }
 void dWave(const Rect& r, int a) {
     static const char* const lfo[11] = {"SINE", "SAW", "RAMP", "TRI", "PULSE", "HPULSE", "QPULSE", "TRISAW", "LORENZ", "S+H", "RANDOM"};
     enum { Fall = 8, Lorenz, Hold, Rand };
     static const uint8_t shape[11] = {0, Fall, 1, 2, 3, 4, 5, 6, Lorenz, Hold, Rand};
     const int i = a & 255, v = a >> 8 & 255, top = a >> 16, kind = top == 10 ? shape[v] : v; const bool on = picked(i, top) == v; const uint16_t c = on ? partColor(i) : DIM;
+    if (learnGroup(r, i, top == 10 ? lfo[v] : kWave[v])) return;
     box(r, on ? (c == CYAN ? 0x1A2B : DARKA) : BG, on ? c : LINE);
     gfx_text(r.x + r.w / 2, r.y + r.h - 18, 16, c, GFX_CENTER, 0, top == 10 ? lfo[v] : kWave[v]);
     static const int8_t sine[16] = {0, 38, 71, 92, 100, 92, 71, 38, 0, -38, -71, -92, -100, -92, -71, -38};
@@ -501,9 +514,38 @@ void dWave(const Rect& r, int a) {
         gfx_rect(r.x + (r.w - w) / 2 + x, t, 1, b - t + 2, c); last = cy;
     }
 }
+const char* toggleName(int i) {
+    const int k = i >= 81 && i <= 128 ? (i - 81) % 12 : -1;
+    return k == 7 ? "RETRIG" : k == 2 ? "INVERT" : i == 57 ? "WARM DRIVE" : i == 58 || i == 63 ? "FREE" : i == 18 ? "DUAL" : i == 29 ? "PING PONG" : i == 242 ? "2-POLE" : i == kSync ? "TEMPO SYNC" : i == 80 ? "MONO" : i == 47 || i == 53 ? "12/24 dB" : "PORTA";
+}
 void dToggle(const Rect& r, int i) {
-    const bool on = model.raw[i] >= 0.5f; const int k = i >= 81 && i <= 128 ? (i - 81) % 12 : -1;
-    button(r, k == 7 ? "RETRIG" : k == 2 ? "INVERT" : i == 57 ? "WARM DRIVE" : i == 58 || i == 63 ? "FREE" : i == 18 ? "DUAL" : i == 29 ? "PING PONG" : i == 242 ? "2-POLE" : i == kSync ? (on ? "TEMPO SYNC" : "SYNC OFF") : i == 80 ? (on ? "MONO" : "POLY") : on ? "PORTA: ZAWSZE" : "PORTA: LEGATO", on, partColor(i), DARKA);
+    if (learnBox(r, midimap::ofRaw(i))) return;
+    const bool on = model.raw[i] >= 0.5f;
+    button(r, i == kSync && !on ? "SYNC OFF" : i == 80 && !on ? "POLY" : i == 140 ? (on ? "PORTA: ZAWSZE" : "PORTA: LEGATO") : toggleName(i), on, partColor(i), DARKA);
+}
+void targetName(int t, char* out, size_t size, bool full) {
+    if (t < midimap::Count) { snprintf(out, size, "%s", kTarget[t]); return; }
+    const int i = t - midimap::Raw, top = midimap::rawPick(i);
+    const char* n = midimap::rawToggle(i) ? toggleName(i) : !top ? field(i).name : i == 44 || i == 50 ? "INPUT" : i == 46 || i == 52 || i == 37 ? "TYPE" : "WAVE";
+    static const char* const osc[4] = {"OSC A1 ", "OSC A2 ", "OSC B1 ", "OSC B2 "}; static const char* const env[4] = {"AMP A ", "AMP B ", "MOD 1 ", "MOD 2 "};
+    const char* p = "";
+    char num[8];
+    if (i >= 81 && i <= 128) p = osc[(i - 81) / 12];
+    else if (i < 8) p = env[i / 4];
+    else if (i >= 71 && i < 79) p = env[2 + (i - 71) / 4];
+    else if (i >= 42 && i < 54) p = i < 48 ? "FILTER A " : "FILTER B ";
+    else if (i >= 58 && i < 68) p = i < 63 ? "LFO1 " : "LFO2 ";
+    else if (i >= 197 && i <= 240) {                                                     // numer miejsca w macierzy: ENV 1-4, LFO 5-8, MOD 9-16
+        int k = i >= 225 ? i - 225 : -1;
+        for (int m = 0; m < 16; ++m) if (kAmountRaw[m] == i) k = m;
+        for (int m = 0; m < 4; ++m) if (kSourceRaw[m] == i) k = 8 + 2 * m;
+        snprintf(num, sizeof num, "M%d ", k + 1); p = num;
+    } else if (i == 18) p = "CHORUS ";
+    else if (i == 29) p = "DELAY ";
+    else if (i == 242) p = "EQ ";
+    else for (const FxPage& f : kFx) for (int k = 0; k < f.count; ++k) if (f.at[k] == i) p = f.name;
+    const bool gap = p[0] && p[strlen(p) - 1] != ' ';
+    snprintf(out, size, "%s%s%s", full ? p : "", full && gap ? " " : "", n);
 }
 void dTab(const Rect& r, int i) { static const char* const t[kTabs] = {"OSC", "FILTER", "ENV", "LFO", "MOD", "FX", "VOICE"}; const bool on = model.editTab == i; box(r, on ? 0x2987 : BG, on ? DIM : LINE); label(r, t[i], 16, on ? C_WHITE : DIM); }
 void dInit(const Rect& r, int) { box(r, model.initAsk ? 0x4000 : PANEL, model.initAsk ? RED : LINE); label(r, model.initAsk ? "SKASOWAĆ ZMIANY?" : "INIT", 16, model.initAsk ? RED : TEXT); }
@@ -521,7 +563,7 @@ void dFxSel(const Rect& r, int i) {
     box(r, sel ? DARKA : BG, sel ? AMBER : LINE); label({int16_t(r.x + 8), r.y, int16_t(r.w - 8), r.h}, kFx[i].name, 16, sel ? AMBER : on ? TEXT : DIM);
     gfx_rect(r.x + 8, r.y + r.h / 2 - 4, 8, 8, on ? GREEN : LINE);
 }
-void dFxOn(const Rect& r, int i) { const bool on = engine::sw(model.patch, kFx[i].sw); snprintf(buf, sizeof buf, "%s %s", kFx[i].name, on ? "ON" : "OFF"); button(r, buf, on, GREEN, DARKG); }
+void dFxOn(const Rect& r, int i) { if (learnBox(r, midimap::Switches + kFx[i].sw)) return; const bool on = engine::sw(model.patch, kFx[i].sw); snprintf(buf, sizeof buf, "%s %s", kFx[i].name, on ? "ON" : "OFF"); button(r, buf, on, GREEN, DARKG); }
 const char* const kEnv[4] = {"AMP A", "AMP B", "MOD 1", "MOD 2"};
 const int kEnvRaw[4] = {0, 4, 71, 75};
 void dEnvSel(const Rect& r, int i) { button(r, kEnv[i], model.editEnv == i, i == 1 ? CYAN : AMBER, i == 1 ? 0x1A2B : DARKA); }
@@ -691,6 +733,14 @@ int learnTarget(int x, int y) {
         for (int i = 0; i < 8; ++i) if (knobR(i).in(x, y)) return ArpKnobs + i;
         if (kArpOn.in(x, y)) return Switches + engine::SwArp;
         if (kLatch.in(x, y)) return Latch;
+    } else if (model.page == kPageEdit) {
+        int t = -1;
+        buildEdit([&](Rect r, Draw d, int a) {
+            if (!r.in(x, y)) return;
+            if (d == dRaw || d == dToggle || d == dPick || d == dWave) t = ofRaw(a & 255);
+            else if (d == dFxOn) t = Switches + kFx[a].sw;
+        });
+        return t;
     }
     return -1;
 }
@@ -731,7 +781,7 @@ void editDown(Finger& f, int x, int y) {
 }
 void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klawisz, 3 = main out
     Finger& f = fingers[k]; f = {true, 0, 0, x, y, 0.f, x, y}; keyDown[k] = -1;
-    if (kLearn.in(x, y)) { setLearn(!model.learn); if (model.learn && model.page != kPageArp) model.page = kPagePlay; return; }
+    if (kLearn.in(x, y)) { setLearn(!model.learn); if (model.learn && model.page != kPageArp && model.page != kPageEdit) model.page = kPagePlay; return; }
     if (model.learn) {
         const int t = learnTarget(x, y);
         if (t >= 0) {                             // drugie dotkniecie wybranego pola usuwa przypisanie
@@ -739,15 +789,18 @@ void down(int k, int x, int y) {                 // zone: 1 = pokretlo, 2 = klaw
             else { model.learnSel = -1; model.learnDone = false; model.learnSel = t; }
             return;
         }
-        const bool keys = model.page == kPagePlay && y >= kKeysY, nav = x < 70 && y >= 64;
-        if (!keys && !nav) return;
+        const bool keys = (model.page == kPagePlay || model.page == kPageEdit) && y >= kKeysY, nav = x < 70 && y >= 64;
+        if (!keys && !nav) {                      // na EDIT nadal zmienia sie zakladki, oscylator, obwiednie, LFO i efekt
+            if (model.page == kPageEdit && y >= 60 && !kInit.in(x, y)) editDown(f, x, y);
+            return;
+        }
     }
     if (model.page == kPageSave && y < 60) return;       // podczas zapisu brzmienie sie nie zmienia
     if (kSave.in(x, y)) { openSave(-1); return; }
     if (kPrev.in(x, y)) { stepProgram(-1); return; }
     if (kNext.in(x, y)) { stepProgram(1); return; }
     for (int i = 0; i < kNavs; ++i) if (navR(i).in(x, y)) {
-        if (kNav[i].page < 0) engine::push(Ev::Panic); else { model.page = kNav[i].page; if (model.learn && model.page == kPageEdit) setLearn(false); if (model.page == kPageBank) model.bankPage = pageOf(model.program); }
+        if (kNav[i].page < 0) engine::push(Ev::Panic); else { model.page = kNav[i].page; if (model.page == kPageBank) model.bankPage = pageOf(model.program); }
         return;
     }
     if (model.page == kPageSave) { saveDown(x, y); return; }
@@ -832,6 +885,14 @@ void up(int k) {
     keyDown[k] = -1; fingers[k].on = false;
 }
 } // namespace
+
+float rawFromMidi(int i, uint8_t v) {
+    if (const int top = midimap::rawPick(i)) return float((int(v) * top + 63) / 127) / float(top);
+    const Field f = field(i);
+    if (f.top) return float(f.lo + (int(v) * (f.hi - f.lo) + 63) / 127) / float(f.top);
+    if (centered(f)) return v < 64 ? float(v) / 128.f : 0.5f + float(v - 64) / 126.f;       // 64 to dokladnie srodek
+    return float(v) / 127.f;
+}
 
 namespace ui {
 

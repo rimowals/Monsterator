@@ -13,8 +13,8 @@ bool settings_load(settings_t *s);
 /* Tylko z petli glownej. Zwykle ponizej 1 ms; co 512. zapis takze kasowanie sektora. Dzwiek gra dalej. */
 bool settings_save(const settings_t *s);
 
-/* Mapa MIDI learn, SETTINGS_MAP slow, w osobnym sektorze. */
-#define SETTINGS_MAP 32u
+/* Mapa MIDI learn, SETTINGS_MAP slow, w osobnych sektorach. Mapa z poprzedniej wersji (32 slowa) wczytuje sie sama. */
+#define SETTINGS_MAP 288u
 bool settings_load_map(uint32_t map[SETTINGS_MAP]);
 bool settings_save_map(const uint32_t map[SETTINGS_MAP]);
 #ifdef __cplusplus

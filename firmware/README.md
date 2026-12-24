@@ -51,9 +51,11 @@ INIT zaczyna od pustego brzmienia: jedna piła, otwarty filtr, bez efektów.
 i następne. Bank fabryczny się nie zmienia. Nowy plik zastępuje stary dopiero po sprawdzeniu odczytem. Brzmienia
 wczytują się po włożeniu karty. Wolne miejsce na ekranie BANK > USER też otwiera zapis.
 
-**LEARN** (ekrany PLAY i ARP): dotknij pola, rusz gałką albo naciśnij pad, dotknij następnego pola; LEARN kończy
-i zapisuje mapę w pamięci płytki. Dwa dotknięcia tego samego pola usuwają przypisanie. Klawisze i pady działają
-tylko z przełącznikami i strzałkami. Strzałkom można dać guzik, pad, Program Change, guzik transportu (MMC) albo jedną
+**LEARN** (ekrany PLAY, ARP i EDIT): dotknij pola, rusz gałką albo naciśnij pad, dotknij następnego pola; LEARN kończy
+i zapisuje mapę w pamięci płytki. Dwa dotknięcia tego samego pola usuwają przypisanie. Na EDIT zakładki,
+oscylatory, obwiednie, LFO i efekty przełącza się w trakcie nauki normalnie. Przypisania są wspólne dla wszystkich brzmień.
+Klawisze i pady działają z przełącznikami, strzałkami i listami (fala, typ filtra, wejście, rodzaj zniekształcenia):
+pad daje następną pozycję, gałka wybiera z całej listy. Strzałkom można dać guzik, pad, Program Change, guzik transportu (MMC) albo jedną
 gałkę lub enkoder na oba kierunki: przypisz do dowolnej strzałki, obracając w prawo o kilka kroków. Kontrolka przypisana w LEARN traci swoją zwykłą funkcję. Przełączniki reagują
 na wartość 64 i większą, więc guzik CC ustaw jako chwilowy (momentary).
 
