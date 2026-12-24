@@ -1,6 +1,7 @@
-// arp_edit.cpp - pokretla i kroki arpeggiatora: ta sama zmiana dla silnika i dla ekranu.
+// arp_edit.cpp - pokretla i kroki arpeggiatora: ta sama zmiana dla silnika, dla ekranu i dla zapisu.
 #include "engine.h"
 #include <cmath>
+#include <initializer_list>
 
 using namespace mon;
 
@@ -52,6 +53,72 @@ void setStep(Patch& p, int sf, float v) {
     case StepTranspose: s.transpose = int8_t(v); break;
     default:            s.hold = v > 0.5f; break;
     }
+}
+
+// ---- surowe wartosci (numery: docs/PARAMETERS.md) ----
+enum Extra { XSteps = kRawParams, XTransp, XLatch };
+
+void rawFromBank(const float* bank, float* raw) {
+    for (int i = 0; i < kRaw; ++i) raw[i] = i < kRawParams ? bank[i] : 0.f;
+    raw[XSteps] = 1.f; raw[XTransp] = 0.5f;
+}
+void decode(const float* raw, const char* name, Patch& p) {
+    decodePatch(raw, name, p);
+    setArp(p, ArpSteps, raw[XSteps]); setArp(p, ArpTransp, raw[XTransp]); setArp(p, ArpLatch, raw[XLatch]);
+}
+void rawParam(float* raw, int i, float v) {
+    static const uint8_t at[ParamCount][2] = {{54, 54}, {56, 56}, {0, 4}, {1, 5}, {2, 6}, {59, 59}, {25, 25}, {143, 143}};
+    if (i < ParamCount) raw[at[i][0]] = raw[at[i][1]] = v;
+}
+void rawSwitch(float* raw, int i, bool on) {
+    static const uint8_t at[SwitchCount] = {217, 221, 223, 218, 222, 220, 224, 219};
+    raw[at[i]] = on ? 1.f : 0.f;
+}
+void rawArp(float* raw, int k, float v) {
+    switch (k) {
+    case ArpTime:    raw[11] = v; break;
+    case ArpGate:    raw[8] = v; break;
+    case ArpOctave:  raw[10] = v; break;
+    case ArpWrap:    raw[13] = v; break;
+    case ArpSwing:   raw[243] = v; break;
+    case ArpVelo:    raw[12] = v; break;
+    case ArpSteps:   raw[XSteps] = v; break;
+    case ArpTransp:  raw[XTransp] = v; break;
+    case ArpModeSel: raw[9] = v / 9.f; break;
+    case ArpLatch:   raw[XLatch] = v; break;
+    default: break;
+    }
+}
+void rawStep(float* raw, int sf, float v) {
+    const int s = sf & 15;
+    switch (sf >> 4) {
+    case StepVelocity:  raw[181 + s] = v / 127.f; break;
+    case StepTranspose: raw[165 + s] = (v + 24.f) / 48.f; break;
+    default:            raw[149 + s] = v; break;
+    }
+}
+void rawInit(float* raw) {
+    for (int i = 0; i < kRaw; ++i) raw[i] = 0.f;
+    raw[XSteps] = 1.f; raw[XTransp] = 0.5f;
+    for (int o = 0; o < 4; ++o) {                                              // detune, fine, invert, note, octave, pan, faza, retrig, stereo, glosy, poziom, fala
+        float* q = raw + 81 + 12 * o;
+        q[0] = o ? 0.4f : 0.45f; q[1] = q[3] = q[5] = 0.5f; q[4] = o == 1 ? 4.f / 6.f : 0.5f; q[8] = 1.f;
+        q[9] = o < 2 ? 1.f : 0.f; q[10] = o ? 0.5f : 1.f; q[11] = 1.f / 7.f;
+    }
+    raw[42] = 0.6f; raw[45] = 0.2f; raw[46] = 1.f / 3.f;                       // filtr A: LP 24
+    raw[48] = 0.6f;                                                            // filtr B: BYPASS
+    for (int e : {3, 7, 74, 78}) raw[e] = 1.f;                                 // sustain
+    raw[2] = raw[6] = 0.35f;
+    raw[54] = 0.5f; raw[55] = 0.3f;
+    raw[60] = raw[65] = 0.5f; raw[61] = raw[66] = 0.5f;                        // LFO
+    raw[68] = raw[69] = raw[70] = 0.5f;
+    raw[138] = 1.f / 23.f; raw[139] = 0.5f; raw[148] = 1.f;
+    for (int i : {197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 208, 209, 211, 212, 214, 215}) raw[i] = 0.5f;
+    raw[8] = 0.5f; raw[11] = 12.f / 18.f;                                      // arp: gate, 1/16
+    for (int i = 0; i < 16; ++i) { raw[165 + i] = 0.5f; raw[181 + i] = 100.f / 127.f; }
+    raw[220] = raw[224] = 1.f; raw[25] = raw[143] = 0.3f; raw[26] = 0.4f; raw[28] = 0.3f; raw[31] = 0.5f;
+    raw[32] = 9.f / 15.f; raw[33] = 10.f / 15.f; raw[34] = 1.f;
+    raw[142] = raw[145] = 0.5f; raw[146] = 1.f;
 }
 
 } // namespace engine

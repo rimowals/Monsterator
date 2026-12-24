@@ -275,8 +275,7 @@ void tuh_midi_rx_cb(uint8_t idx, uint32_t xferred_bytes)
             /* Port 1 has the keys. The others of e.g. an Oxygen Pro are DAW control and also look like notes. */
             const bool use = cable == 0u && !(rt && idx < CFG_TUH_MIDI && own_clock[idx]);
             const uint8_t from = idx < CFG_TUH_MIDI ? kind[idx] : MIDI_FROM_KEYS;
-            app_midi_log(from, (uint8_t)(cable + 1u), st, pkt[i + 2], pkt[i + 3], use);
-            if (use) app_midi(from, st, pkt[i + 2], pkt[i + 3]);
+            app_midi_event(from, (uint8_t)(cable + 1u), st, pkt[i + 2], pkt[i + 3], use);
         }
     }
 }

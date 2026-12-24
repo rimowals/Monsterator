@@ -18,9 +18,9 @@ static uint32_t next_slot, last_seq;
 static uint32_t check_of(const entry_t *e) { return ~(e->magic ^ (e->seq * 2654435761u) ^ (e->data * 40503u)); }
 
 /* An entry cut off by power loss may give a double ECC error, which is a bus fault: read it with faults ignored. */
-static entry_t read_slot(uint32_t i)
+static entry_t read_at(uint32_t address)
 {
-    const volatile uint32_t *p = (const volatile uint32_t *)(BASE + i * 16u);
+    const volatile uint32_t *p = (const volatile uint32_t *)address;
     const uint32_t mask = __get_FAULTMASK();
     __disable_fault_irq();
     SCB->CCR |= SCB_CCR_BFHFNMIGN_Msk;
@@ -31,6 +31,8 @@ static entry_t read_slot(uint32_t i)
     __set_FAULTMASK(mask);
     return e;
 }
+
+static entry_t read_slot(uint32_t i) { return read_at(BASE + i * 16u); }
 
 bool settings_load(settings_t *s)
 {
@@ -72,6 +74,87 @@ bool settings_save(const settings_t *s)
         }
         next_slot++;
         if (ok) last_seq = e.seq;
+    }
+    (void)HAL_FLASH_Lock();
+    return ok;
+}
+
+/* ---- mapa MIDI: sektory 5 i 6 na zmiane, zapis = 128 bajtow danych i na koncu 16 bajtow naglowka ----
+ * Kasowany jest zawsze sektor bez najnowszej mapy, wiec poprzednia przetrwa zanik zasilania w dowolnej chwili. */
+#define MAP_BASE   0x0800A000u
+#define MAP_SECTOR 5u
+#define MAP_BYTES  (SETTINGS_MAP * 4u)
+#define MAP_SIZE   (MAP_BYTES + 16u)
+#define MAP_PER    (8192u / MAP_SIZE)        /* zapisow w sektorze */
+#define MAP_SLOTS  (2u * MAP_PER)
+#define MAP_AT(s)  (MAP_BASE + (s) / MAP_PER * 8192u + (s) % MAP_PER * MAP_SIZE)
+#define MAP_MAGIC  0x324E4F4Du           /* "MON2" */
+
+static uint32_t map_next, map_seq;
+
+static uint32_t map_check(const uint32_t *m, uint32_t seq)
+{
+    uint32_t h = 2166136261u ^ seq;
+    for (uint32_t i = 0; i < SETTINGS_MAP; i++) h = (h ^ m[i]) * 16777619u;
+    return h;
+}
+
+static bool map_read(uint32_t slot, uint32_t *m, uint32_t *seq, bool *blank)
+{
+    *blank = true;
+    for (uint32_t i = 0; i < SETTINGS_MAP; i += 4u) {
+        const entry_t e = read_at(MAP_AT(slot) + i * 4u);
+        m[i] = e.magic; m[i + 1u] = e.seq; m[i + 2u] = e.data; m[i + 3u] = e.check;
+        if ((e.magic & e.seq & e.data & e.check) != 0xFFFFFFFFu) *blank = false;
+    }
+    const entry_t h = read_at(MAP_AT(slot) + MAP_BYTES);
+    if ((h.magic & h.seq & h.data & h.check) != 0xFFFFFFFFu) *blank = false;
+    *seq = h.seq;
+    return h.magic == MAP_MAGIC && h.check == map_check(m, h.seq);
+}
+
+bool settings_load_map(uint32_t map[SETTINGS_MAP])
+{
+    bool found = false, blank;
+    uint32_t m[SETTINGS_MAP], seq, best = MAP_SLOTS - 1u;
+    for (uint32_t k = 0; k < MAP_SLOTS; k++) {
+        if (!map_read(k, m, &seq, &blank) || (found && seq < map_seq)) continue;
+        found = true;
+        map_seq = seq;
+        best = k;
+        for (uint32_t i = 0; i < SETTINGS_MAP; i++) map[i] = m[i];
+    }
+    map_next = (best + 1u) % MAP_SLOTS;                          /* pomin przerwane zapisy; poczatek sektora i tak bedzie skasowany */
+    while (map_next % MAP_PER != 0u) {
+        (void)map_read(map_next, m, &seq, &blank);
+        if (blank) break;
+        map_next = (map_next + 1u) % MAP_SLOTS;
+    }
+    SCB->CFSR = SCB_CFSR_BUSFAULTSR_Msk;
+    return found;
+}
+
+bool settings_save_map(const uint32_t map[SETTINGS_MAP])
+{
+    bool ok = HAL_FLASH_Unlock() == HAL_OK;
+    __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_ALL_ERRORS);
+    if (ok && map_next % MAP_PER == 0u) {
+        FLASH_EraseInitTypeDef er = { .TypeErase = FLASH_TYPEERASE_SECTORS, .Sector = MAP_SECTOR + map_next / MAP_PER, .NbSectors = 1u };
+        uint32_t bad;
+        ok = HAL_FLASHEx_Erase(&er, &bad) == HAL_OK;
+    }
+    if (ok) {
+        const uint32_t at = MAP_AT(map_next);
+        for (uint32_t i = 0; ok && i < SETTINGS_MAP; i += 4u)
+            ok = HAL_FLASH_Program(FLASH_TYPEPROGRAM_QUADWORD, at + i * 4u, (uint32_t)&map[i]) == HAL_OK;
+        const entry_t h = { MAP_MAGIC, map_seq + 1u, 0u, map_check(map, map_seq + 1u) };
+        if (ok) ok = HAL_FLASH_Program(FLASH_TYPEPROGRAM_QUADWORD, at + MAP_BYTES, (uint32_t)&h) == HAL_OK;
+        SCB_InvalidateDCache_by_Addr((void *)MAP_BASE, 16384);
+        uint32_t m[SETTINGS_MAP], seq;
+        bool blank;
+        if (ok) ok = map_read(map_next, m, &seq, &blank) && seq == h.seq;
+        map_next = (map_next + 1u) % MAP_SLOTS;
+        if (ok) map_seq = h.seq;
     }
     (void)HAL_FLASH_Lock();
     return ok;

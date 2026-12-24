@@ -3,22 +3,31 @@
 #include <cstdint>
 #include "engine.h"
 #include "mon/patch.h"
+#include "midi_map.h"
+#include "user_bank.h"
 
 struct Model {                       // stan petli glownej, pokazywany na ekranie
     mon::Patch patch;
+    float raw[engine::kRaw] = {};     // to samo brzmienie w postaci do zapisu
     int  program = 0, count = 0;     // count = 0: brak banku w pamieci
     float bpm = 120.f; bool extClock = false, running = false;
     bool audioOk = false, vbus = false; int usbDevices = 0, usbMidi = 0;
     uint32_t midiOff = 0, dinErrors = 0, usbXact = 0, usbToggle = 0, loopMs = 0;
     uint32_t midiSeen = 0;           // rosnie z kazda nuta
     engine::Stats stats{}; float usbLoad = 0.f;
+    // MIDI learn
+    bool learn = false; volatile int learnSel = -1; volatile bool learnDone = false;
+    // ekran SAVE
+    user::Card card = user::Card::None;
+    char saveName[24] = {}; int saveSlot = 0; bool shift = true, confirm = false; const char* saveNote = "";
     bool edited = false;             // brzmienie zmienione od wczytania
     int octave = 48;                 // najnizsza nuta klawiatury ekranowej
     int page = 0, bankPage = 0;
     int mainDb = -20; enum Save : uint8_t { Saved, Pending, Failed } save = Saved;
 };
 extern Model model;
-enum Page { kPagePlay, kPageBank, kPageInfo, kPageMidi = 4, kPageArp };
+enum Page { kPagePlay, kPageBank, kPageInfo, kPageMidi = 4, kPageArp, kPageSave };
+constexpr int kUserBase = 512, kPrograms = kUserBase + user::kSlots;   // 0..511 bank, 512.. wlasne
 
 namespace ui {
 void draw();                         // wolac w petli
@@ -32,6 +41,12 @@ extern UsbDevice usbDevice[2];
 uint32_t nowMs();
 // Dzialania dostarczane przez app.cpp
 void selectProgram(int n);
+void stepProgram(int d);              // nastepne lub poprzednie zajete
+bool programUsed(int n);
+void programCode(int n, char* out);   // "A 001" .. "U 128"
+void openSave(int slot);              // -1: zaproponuj miejsce
+void savePatch();
+void setLearn(bool on);
 const char* programName(int n);
 void editParam(int i, float v);
 void editSwitch(int i, bool on);

@@ -28,7 +28,7 @@ Potrzebny `arm-none-eabi-gcc` (jest w STM32CubeIDE). Wynik `build/fw/monsterator
 | Klawiatura USB-MIDI, nanoKONTROL | USB CN18, także przez hub |
 | Następne brzmienie | przycisk USER |
 
-MIDI: Bank Select (CC0 lub CC32, 0–3) i Program Change, pitch bend, CC1, aftertouch, CC64, CC7 głośność,
+MIDI: Bank Select (CC0 lub CC32: 0–3 = A–D, 4 = własne) i Program Change, pitch bend, CC1, aftertouch, CC64, CC7 głośność,
 CC74 cutoff, CC71 rezonans, CC73/75/72 attack/decay/release, CC76 LFO1, CC94 delay, CC91 reverb, MIDI Clock.
 nanoKONTROL (scena fabryczna): 8 gałek = 8 pokręteł z ekranu, poprzedni/następny utwór = zmiana brzmienia.
 
@@ -38,7 +38,16 @@ po naciśnięciu i nie rozjeżdża się z zegarem. Zegar bierze z jednego urząd
 
 Ekran ARP: słupki to velocity (można malować palcem, sam dół = pauza), pod nimi transpozycja (przeciąganie) i hold
 (dotknięcie). nanoKONTROL steruje tu ośmioma pokrętłami z dołu ekranu. Zmiany działają od razu, ale znikają po wybraniu
-innego brzmienia: zapisu własnych brzmień jeszcze nie ma.
+innego brzmienia, jeśli ich nie zapiszesz.
+
+**SAVE** zapisuje bieżące brzmienie w banku USER (U 001–128) na karcie SD (FAT32 lub FAT16): plik `MONSTER/U001.MON`
+i następne. Bank fabryczny się nie zmienia. Nowy plik zastępuje stary dopiero po sprawdzeniu odczytem. Brzmienia
+wczytują się po włożeniu karty. Wolne miejsce na ekranie BANK > USER też otwiera zapis.
+
+**LEARN** (ekrany PLAY i ARP): dotknij pola, rusz gałką albo naciśnij pad, dotknij następnego pola; LEARN kończy
+i zapisuje mapę w pamięci płytki. Dwa dotknięcia tego samego pola usuwają przypisanie. Klawisze i pady działają
+tylko z przełącznikami i strzałkami. Kontrolka przypisana w LEARN traci swoją zwykłą funkcję. Przełączniki reagują
+na wartość 64 i większą, więc guzik CC ustaw jako chwilowy (momentary).
 
 ## Pliki
 
@@ -46,9 +55,10 @@ innego brzmienia: zapisu własnych brzmień jeszcze nie ma.
 |---|---|
 | `src/engine.cpp` | kolejka zdarzeń, render w PendSV, pomiar obciążenia, automatyczny limit głosów |
 | `src/app.cpp` | start, bank, MIDI, pętla główna |
-| `src/ui.cpp` | ekrany PLAY, BANK, INFO |
-| `src/settings.c` | głośność MAIN OUT w ostatnim sektorze wewnętrznej flash (0x0800E000, Boot go nie używa) |
+| `src/ui.cpp` | ekrany PLAY, ARP, BANK, SAVE, INFO, MIDI |
+| `src/settings.c` | wewnętrzna flash: głośność MAIN OUT (0x0800E000) i mapa MIDI (0x0800A000–0x0800DFFF); Boot kończy się wcześniej |
+| `src/user_bank.cpp`, `midi_map.cpp` | własne brzmienia na karcie SD, przypisania MIDI learn |
 | `src/audio.c`, `board.c`, `usb_host.c`, `port/` | sterowniki z SeqH7 |
-| `vendor/` | HAL i CMSIS (ST, ARM), TinyUSB z poprawką w `hcd_dwc2.c` (szukaj „Monsterator”) |
+| `vendor/` | HAL i CMSIS (ST, ARM), FatFs, TinyUSB z poprawką w `hcd_dwc2.c` (szukaj „Monsterator”) |
 
 Ekran INFO pokazuje cykle zmierzone przy starcie: oscylator, filtr, najcięższa nuta, wszystkie efekty.

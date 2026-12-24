@@ -26,19 +26,10 @@ volatile uint32_t notes, offs;
 struct Edit { volatile bool dirty; volatile float v; };
 Edit arpEdits[engine::ArpKnobs];             // nanoKONTROL na ekranie ARP
 Edit edits[engine::ParamCount];              // zmiany z MIDI do pokazania na ekranie
+volatile uint8_t uiButtons[midimap::Count];  // nacisniecia z MIDI learn, wykonuje petla glowna
+Edit mainEdit;
 volatile uint32_t clkCount, clkFirst, clkLastMs; volatile float clkBpm;
 volatile uint8_t clkFrom; volatile bool clkRun, clkAlive;
-
-void initPatch(mon::Patch& p) {              // gdy nie ma banku: supersaw przez filtr
-    p = mon::Patch{};
-    strcpy(p.name, "INIT Supersaw");
-    p.osc[0].voices = 8; p.osc[0].detune = 0.45f; p.osc[1].voices = 8; p.osc[1].detune = 0.4f; p.osc[1].level = 0.5f; p.tune[1].octave = 1;
-    p.osc[2].voices = p.osc[3].voices = 0;
-    p.cutoff[0] = 0.6f; p.reso[0] = 0.2f; p.keyTrack = 0.3f; p.amp[0].r = 0.35f;
-    p.filter[1].type = mon::FilterType::Bypass;
-    p.polyphony = 8;
-    p.fx.delay = p.fx.reverb = true; p.fx.dlBeatsL = 0.5f; p.fx.dlBeatsR = 0.75f;
-}
 
 void clockTick() {                           // MIDI Clock: srednia z 24 impulsow (cwiercnuta)
     const uint32_t now = DWT->CYCCNT, ms = HAL_GetTick();
@@ -65,18 +56,95 @@ void setFromMidi(int i, uint8_t v) {
 }
 } // namespace
 
-const char* programName(int n) { static char s[37]; memcpy(s, kRecords[n].name, 36); s[36] = 0; return s; }
-void selectProgram(int n) { if (model.count) wanted = (n + model.count) % model.count; }
-void editParam(int i, float v) { model.edited = true; engine::setParam(model.patch, i, v); engine::push(Ev::Param, uint8_t(i), v); }
-void editSwitch(int i, bool on) { model.edited = true; engine::setSw(model.patch, i, on); engine::push(Ev::Switch, uint8_t(i), on ? 1.f : 0.f); }
+static bool isUser(int n) { return n >= kUserBase; }
+bool programUsed(int n) { return n >= 0 && (isUser(n) ? user::used(n - kUserBase) : n < model.count); }
+const char* programName(int n) {
+    static char s[37];
+    if (!programUsed(n)) return "";
+    memcpy(s, isUser(n) ? user::name(n - kUserBase) : kRecords[n].name, 36); s[36] = 0;
+    return s;
+}
+void programCode(int n, char* out) {
+    out[0] = isUser(n) ? 'U' : char('A' + n / 128); out[1] = ' ';
+    const int k = n % 128 + 1; out[2] = char('0' + k / 100); out[3] = char('0' + k / 10 % 10); out[4] = char('0' + k % 10); out[5] = 0;
+}
+static void programRaw(int n, float* raw) {
+    if (!programUsed(n)) engine::rawInit(raw);
+    else if (isUser(n)) memcpy(raw, user::raw(n - kUserBase), sizeof(float) * engine::kRaw);
+    else engine::rawFromBank(kRecords[n].raw, raw);
+}
+void selectProgram(int n) { if (programUsed(n)) wanted = n; }
+void stepProgram(int d) {
+    int n = wanted >= 0 ? wanted : model.program;
+    for (int i = 0; i < kPrograms; ++i) { n = (n + d + kPrograms) % kPrograms; if (programUsed(n)) { wanted = n; return; } }
+}
+void editParam(int i, float v) { model.edited = true; engine::rawParam(model.raw, i, v); engine::setParam(model.patch, i, v); engine::push(Ev::Param, uint8_t(i), v); }
+void editSwitch(int i, bool on) { model.edited = true; engine::rawSwitch(model.raw, i, on); engine::setSw(model.patch, i, on); engine::push(Ev::Switch, uint8_t(i), on ? 1.f : 0.f); }
+
+void openSave(int slot) {
+    const char* n = model.patch.name; size_t k = 0;
+    while (*n == ' ') ++n;
+    for (; k < sizeof model.saveName - 1 && n[k]; ++k) model.saveName[k] = n[k] >= 32 && n[k] < 127 ? n[k] : '_';
+    while (k && model.saveName[k - 1] == ' ') --k;
+    model.saveName[k] = 0;
+    const int f = user::firstFree();
+    model.saveSlot = slot >= 0 ? slot : isUser(model.program) ? model.program - kUserBase : f < 0 ? 0 : f;
+    model.confirm = false; model.saveNote = ""; model.page = kPageSave;
+}
+void savePatch() {
+    if (!model.saveName[0]) strcpy(model.saveName, "Bez nazwy");
+    if (!user::save(model.saveSlot, model.saveName, model.raw)) { model.saveNote = "BŁĄD: nie zapisano. Sprawdź kartę SD."; model.confirm = false; return; }
+    model.program = kUserBase + model.saveSlot;
+    memset(model.patch.name, 0, sizeof model.patch.name); strcpy(model.patch.name, model.saveName);
+    model.edited = false; model.confirm = false; model.page = kPagePlay;
+}
+void setLearn(bool on) {
+    if (model.learn && !on) {                                             // koniec: zapis mapy w pamieci plytki
+        uint32_t m[SETTINGS_MAP] = {}, old[SETTINGS_MAP] = {};
+        for (int i = 0; i < midimap::Count; ++i) m[i] = midimap::map[i];
+        const bool had = settings_load_map(old);
+        if (!had || memcmp(m, old, sizeof m) != 0) (void)settings_save_map(m);
+    }
+    model.learnSel = -1; model.learnDone = false; model.learn = on;
+}
 
 MidiLog midiLog[kMidiLog]; volatile uint32_t midiLogCount;
-extern "C" void app_midi_log(uint8_t from, uint8_t port, uint8_t st, uint8_t a, uint8_t b, bool used) {
+static void logMidi(uint8_t from, uint8_t port, uint8_t st, uint8_t a, uint8_t b, bool used) {
     if (st == 0xF8u || st == 0xFEu) return;
     const uint32_t m = __get_PRIMASK(); __disable_irq();
     const uint32_t i = midiLogCount; midiLogCount = i + 1;
     midiLog[i % kMidiLog] = {HAL_GetTick(), from, port, st, a, b, used};
     __set_PRIMASK(m);
+}
+static void playMidi(uint8_t from, uint8_t st, uint8_t a, uint8_t b);
+
+// MIDI learn: true, gdy zdarzenie nalezy do przypisanej kontrolki albo wlasnie ja przypisalo.
+static bool mapMidi(uint8_t from, uint8_t port, uint8_t st, uint8_t a, uint8_t b) {
+    using namespace midimap;
+    const uint8_t type = st & 0xF0u;
+    if (type != 0xB0u && type != 0x90u && type != 0x80u) return false;
+    const uint32_t c = pack(from, port, st, a);
+    const bool on = type == 0xB0u ? b >= 64u : type == 0x90u && b != 0u;
+    const int sel = model.learnSel;
+    if (model.learn && sel >= 0 && !model.learnDone && ((type == 0xB0u && a < 120u) || (on && isButton(sel)))) {
+        assign(sel, c); model.learnDone = true;
+        return true;
+    }
+    const int t = find(c);
+    if (t < 0) return false;
+    if (model.learn && t == sel) return true;                             // reszta ruchu galki podczas nauki nic nie zmienia
+    if (isButton(t)) { if (on) uiButtons[t] = uint8_t(uiButtons[t] + 1u); }
+    else if (type == 0xB0u) {
+        if (t < Switches) setFromMidi(t, b);
+        else if (t == MainOut) { mainEdit.v = float(b); mainEdit.dirty = true; }
+        else { arpEdits[t - ArpKnobs].v = float(b) / 127.f; arpEdits[t - ArpKnobs].dirty = true; }
+    }
+    return true;
+}
+extern "C" void app_midi_event(uint8_t from, uint8_t port, uint8_t st, uint8_t a, uint8_t b, bool use) {
+    const bool mapped = st < 0xF0u && mapMidi(from, port, st, a & 0x7Fu, b & 0x7Fu);
+    logMidi(from, port, st, a, b, use || mapped);
+    if (use && !mapped) playMidi(from, st, a, b);
 }
 UsbDevice usbDevice[2];
 extern "C" void app_usb_device(uint8_t idx, bool on, uint16_t vid, uint16_t pid, uint8_t type, uint16_t size, uint8_t ports, uint8_t speed, bool hub) {
@@ -84,16 +152,16 @@ extern "C" void app_usb_device(uint8_t idx, bool on, uint16_t vid, uint16_t pid,
 }
 uint32_t nowMs() { return HAL_GetTick(); }
 
-void editArp(int k, float v) { model.edited = true; engine::setArp(model.patch, k, v); engine::push(Ev::Arp, uint8_t(k), v); }
+void editArp(int k, float v) { model.edited = true; engine::rawArp(model.raw, k, v); engine::setArp(model.patch, k, v); engine::push(Ev::Arp, uint8_t(k), v); }
 void editStep(int step, int field, int v) {
     const int sf = step | field << 4;
-    model.edited = true; engine::setStep(model.patch, sf, float(v)); engine::push(Ev::ArpStep, uint8_t(sf), float(v));
+    model.edited = true; engine::rawStep(model.raw, sf, float(v)); engine::setStep(model.patch, sf, float(v)); engine::push(Ev::ArpStep, uint8_t(sf), float(v));
 }
 void restoreArp() {
-    static mon::Patch p;
-    if (model.count) mon::decodePatch(kRecords[model.program].raw, kRecords[model.program].name, p); else initPatch(p);
+    static mon::Patch p; static float raw[engine::kRaw];
+    programRaw(model.program, raw); engine::decode(raw, "", p);
     for (int k = 0; k < engine::ArpKnobs; ++k) editArp(k, engine::arp(p, k));
-    editArp(engine::ArpModeSel, engine::arp(p, engine::ArpModeSel));
+    editArp(engine::ArpModeSel, engine::arp(p, engine::ArpModeSel)); editArp(engine::ArpLatch, engine::arp(p, engine::ArpLatch));
     for (int i = 0; i < 16; ++i) {
         editStep(i, engine::StepVelocity, p.arp.pattern[i].velocity);
         editStep(i, engine::StepTranspose, p.arp.pattern[i].transpose);
@@ -103,7 +171,7 @@ void restoreArp() {
 
 extern "C" void app_usb_status(bool vbus, uint8_t devices, uint8_t midi) { model.vbus = vbus; model.usbDevices = devices; model.usbMidi = midi; }
 
-extern "C" void app_midi(uint8_t from, uint8_t st, uint8_t a, uint8_t b) {
+static void playMidi(uint8_t from, uint8_t st, uint8_t a, uint8_t b) {
     if (st == 0xF2u || st >= 0xF8u) {         // zegar bierzemy z jednego zrodla, inne dopiero gdy ono zamilknie
         if (st == 0xFEu || st == 0xFFu) return;
         if (from != clkFrom && from != MIDI_FROM_DIN && HAL_GetTick() - clkLastMs < 500u) return;   // DIN ma pierwszenstwo
@@ -127,8 +195,8 @@ extern "C" void app_midi(uint8_t from, uint8_t st, uint8_t a, uint8_t b) {
             return;
         }
         const int prev = from == MIDI_FROM_NANO2 ? 43 : 47;
-        if (b && a == prev) selectProgram(model.program - 1);
-        if (b && a == prev + 1) selectProgram(model.program + 1);
+        if (b && a == prev) stepProgram(-1);
+        if (b && a == prev + 1) stepProgram(1);
         return;
     }
     switch (st & 0xF0u) {
@@ -136,7 +204,7 @@ extern "C" void app_midi(uint8_t from, uint8_t st, uint8_t a, uint8_t b) {
     case 0x80: offs = offs + 1; engine::push(Ev::NoteOff, a); break;
     case 0xE0: engine::push(Ev::Bend, 0, float((int(b) << 7 | a) - 8192) / 8192.f); break;
     case 0xD0: engine::push(Ev::Touch, 0, float(a) / 127.f); break;
-    case 0xC0: selectProgram(((bankLsb ? bankLsb : bankMsb) & 3) * 128 + a); break;
+    case 0xC0: { const int k = bankLsb ? bankLsb : bankMsb; selectProgram((k > 4 ? k & 3 : k) * 128 + a); } break;
     case 0xB0:
         switch (a) {
         case 0:   bankMsb = b; break;
@@ -178,7 +246,10 @@ extern "C" void app_init(void) {
     if (settings_load(&set) && set.main_db <= 0 && set.main_db >= kMainMin - 1) model.mainDb = set.main_db;
     audio_set_main(model.mainDb < kMainMin ? -99 : model.mainDb);
     if (memcmp(kHeader->magic, "MONB", 4) == 0 && kHeader->params == uint32_t(mon::kRawParams) && kHeader->count <= 512u) model.count = int(kHeader->count);
-    if (model.count) mon::decodePatch(kRecords[0].raw, kRecords[0].name, model.patch); else initPatch(model.patch);
+    programRaw(0, model.raw); engine::decode(model.raw, model.count ? programName(0) : "INIT Supersaw", model.patch);
+    uint32_t map[SETTINGS_MAP];
+    if (settings_load_map(map)) for (int i = 0; i < midimap::Count; ++i) midimap::map[i] = map[i];
+    user::init(static_cast<uint8_t*>(board_psram()) + (4u << 20));
     engine::load(model.patch);
     audio_start();
     usb_host_init();
@@ -197,18 +268,29 @@ extern "C" void app_poll(void) {
         model.save = settings_save(&set) ? Model::Saved : Model::Failed;
     }
 
+    model.card = user::poll();
+    for (int t = 0; t < midimap::Count; ++t) {                                     // przyciski z MIDI learn
+        const uint32_t m = __get_PRIMASK(); __disable_irq();
+        const int n = uiButtons[t]; uiButtons[t] = 0;
+        __set_PRIMASK(m);
+        if (!n) continue;
+        if (t == midimap::Prev || t == midimap::Next) for (int k = 0; k < n; ++k) stepProgram(t == midimap::Next ? 1 : -1);
+        else if (n & 1) { if (t == midimap::Latch) editArp(engine::ArpLatch, model.patch.arp.hold ? 0.f : 1.f); else editSwitch(t - midimap::Switches, !engine::sw(model.patch, t - midimap::Switches)); }
+    }
+    if (mainEdit.dirty) { mainEdit.dirty = false; editMain(kMainMin - 1 + int(mainEdit.v * float(1 - kMainMin) / 127.f + 0.5f)); }
+
     static bool button;
     const bool b = board_button();
-    if (b && !button) selectProgram(model.program + 1);
+    if (b && !button) stepProgram(1);
     button = b;
 
     const int w = wanted;
-    if (w >= 0 && w < model.count) {
-        static mon::Patch p;
-        mon::decodePatch(kRecords[w].raw, kRecords[w].name, p);
-        if (engine::load(p)) { model.patch = p; model.program = w; model.edited = false; if (wanted == w) wanted = -1; }
+    if (w >= 0) {
+        static mon::Patch p; static float raw[engine::kRaw];
+        programRaw(w, raw); engine::decode(raw, programName(w), p);
+        if (engine::load(p)) { model.patch = p; memcpy(model.raw, raw, sizeof raw); model.program = w; model.edited = false; if (wanted == w) wanted = -1; }
     }
-    for (int i = 0; i < engine::ParamCount; ++i) if (edits[i].dirty) { edits[i].dirty = false; engine::setParam(model.patch, i, edits[i].v); model.edited = true; }
+    for (int i = 0; i < engine::ParamCount; ++i) if (edits[i].dirty) { edits[i].dirty = false; const float v = edits[i].v; engine::rawParam(model.raw, i, v); engine::setParam(model.patch, i, v); model.edited = true; }
     for (int k = 0; k < engine::ArpKnobs; ++k) if (arpEdits[k].dirty) { arpEdits[k].dirty = false; editArp(k, arpEdits[k].v); }
 
     static uint32_t last;

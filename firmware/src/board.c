@@ -61,11 +61,7 @@ uint32_t board_midi_errors(void) { return rx_errors; }
 static void rx_next(void) { (void)HAL_UART_Receive_IT(&huart7, &rx_byte, 1u); }
 void board_midi_start(void) { rx_next(); }
 
-static void din(uint8_t st, uint8_t a, uint8_t b)
-{
-    app_midi_log(MIDI_FROM_DIN, 1u, st, a, b, true);
-    app_midi(MIDI_FROM_DIN, st, a, b);
-}
+static void din(uint8_t st, uint8_t a, uint8_t b) { app_midi_event(MIDI_FROM_DIN, 1u, st, a, b, true); }
 
 static void midi_byte(uint8_t b)
 {
